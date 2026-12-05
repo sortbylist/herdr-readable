@@ -1,0 +1,118 @@
+const { spawn } = require("node:child_process");
+const { statSync } = require("node:fs");
+const { isAbsolute, join } = require("node:path");
+const { createInterface } = require("node:readline");
+
+const unarchiveId = process.argv[2];
+if (unarchiveId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(unarchiveId)) {
+  throw new Error("Invalid Codex session ID");
+}
+
+const server = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/c", "codex", "app-server", "--listen", "stdio://"], {
+  windowsHide: true,
+  stdio: ["pipe", "pipe", "ignore"],
+});
+const replies = createInterface({ input: server.stdout });
+const timeout = setTimeout(() => fail("Codex history request timed out"), 25000);
+let finished = false;
+let archived = false;
+const cursors = new Set();
+const sessions = new Map();
+const folders = new Map();
+
+function recoveryLauncher() {
+  if (!process.env.LOCALAPPDATA) return null;
+  const launcher = join(process.env.LOCALAPPDATA, "herdr-session-recovery", "resume-codex.ps1");
+  try {
+    return statSync(launcher, { throwIfNoEntry: false })?.isFile() ? launcher : null;
+  } catch {
+    return null;
+  }
+}
+
+function fail(message) {
+  if (finished) return;
+  finished = true;
+  clearTimeout(timeout);
+  console.error(message);
+  process.exitCode = 1;
+  server.stdin.destroy();
+  server.kill();
+}
+
+function send(message) {
+  server.stdin.write(`${JSON.stringify(message)}\n`);
+}
+
+function list(cursor) {
+  send({ id: 2, method: "thread/list", params: {
+    limit: 50, sortKey: "updated_at", modelProviders: [], currentAccountOnly: true, archived, cursor,
+  } });
+}
+
+function finish(output) {
+  finished = true;
+  clearTimeout(timeout);
+  console.log(JSON.stringify(output));
+  server.stdin.end();
+}
+
+function availableFolder(folder) {
+  if (typeof folder !== "string" || !isAbsolute(folder)) return false;
+  if (!folders.has(folder)) {
+    try {
+      folders.set(folder, statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true);
+    } catch {
+      folders.set(folder, false);
+    }
+  }
+  return folders.get(folder);
+}
+
+server.on("error", error => fail(error.message));
+server.on("exit", () => fail("Codex closed before returning its session history"));
+server.stdin.on("error", error => fail(error.message));
+replies.on("line", line => {
+  if (finished) return;
+  try {
+    const response = JSON.parse(line);
+    if (response.id === 1 && response.result) {
+      send({ method: "initialized" });
+      if (unarchiveId) send({ id: 3, method: "thread/unarchive", params: { threadId: unarchiveId } });
+      else list(null);
+    } else if (response.id === 2 && Array.isArray(response.result?.data)) {
+      for (const thread of response.result.data) {
+        if (typeof thread.id !== "string") continue;
+        sessions.set(thread.id, {
+          id: thread.id, cwd: thread.cwd,
+          createdAt: thread.createdAt, updatedAt: thread.updatedAt,
+          archived, folderAvailable: availableFolder(thread.cwd),
+          title: (thread.name || thread.preview || "").replace(/\s+/g, " ").trim().slice(0, 120) || "Untitled session",
+        });
+      }
+      const cursor = response.result.nextCursor;
+      if (cursor != null) {
+        if (typeof cursor !== "string" || cursors.has(cursor)) throw new Error("Invalid Codex history cursor");
+        cursors.add(cursor);
+        list(cursor);
+      } else if (!archived) {
+        archived = true;
+        cursors.clear();
+        list(null);
+      } else {
+        finish({ launcher: recoveryLauncher(), sessions: [...sessions.values()] });
+      }
+    } else if (response.id === 3 && response.result) {
+      finish({ unarchived: true });
+    } else if (response.error && [1, 2, 3].includes(response.id)) {
+      fail(response.error.message);
+    }
+  } catch (error) {
+    fail(error.message);
+  }
+});
+
+send({
+  id: 1, method: "initialize",
+  params: { clientInfo: { name: "herdr-session-history", version: "1.0.0" } },
+});
