@@ -1,0 +1,11 @@
+{
+  "copy_on_select": true,
+  "layouts": {
+    "herdr-readable": {
+      "pane_gaps": "4",
+      "sidebar_button": "rail",
+      "space_marks": "color",
+      "helpers": "folded"
+    }
+  }
+}

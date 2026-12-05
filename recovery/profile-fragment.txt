@@ -1,0 +1,7 @@
+function herdr-reopen {
+    & (Join-Path $env:LOCALAPPDATA 'herdr-session-recovery\reopen.ps1') @args
+}
+
+if ($env:HC_TERMINAL_ID -and $env:OSC7577_TOKEN) {
+    . (Join-Path $env:LOCALAPPDATA 'herdr-session-recovery\restore-profile.ps1')
+}
