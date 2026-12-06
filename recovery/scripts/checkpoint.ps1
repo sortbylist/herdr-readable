@@ -1,8 +1,8 @@
-function Get-HerdrSessionCheckpointPath {
-    if ($env:HC_TERMINAL_ID -notmatch '^t[0-9a-z]+$' -or $env:OSC7577_TOKEN -notmatch '^[0-9a-f]{32}$') { return }
+function Get-HerdrSessionCheckpointPath([string] $Terminal = $env:HC_TERMINAL_ID) {
+    if ($Terminal -notmatch '^t[0-9a-z]+$') { return }
     $core = if ($env:HC_SESSION) { $env:HC_SESSION } else { 'default' }
     if ($core -notmatch '^[a-zA-Z0-9_-]{1,64}$') { return }
-    Join-Path $PSScriptRoot "checkpoints\$core\$($env:HC_TERMINAL_ID).json"
+    Join-Path $PSScriptRoot "checkpoints\$core\$Terminal.json"
 }
 
 function Get-HerdrCheckpointTerminal {
@@ -12,14 +12,20 @@ function Get-HerdrCheckpointTerminal {
     } catch {}
 }
 
-function Save-HerdrCodexCheckpoint([string] $Session, [string] $Folder) {
+function Save-HerdrSessionCheckpoint([string] $Agent, [string] $Session, [string] $Folder, [int] $Owner) {
     $path = Get-HerdrSessionCheckpointPath
     if (!$path) { return }
     $terminal = Get-HerdrCheckpointTerminal
-    if (!$terminal.keep) { return }
+    if (!$terminal) { return }
+    $process = Get-Process -Id $Owner -ErrorAction SilentlyContinue
+    if (!$process) { return }
     $record = @{
         terminal = $env:HC_TERMINAL_ID; created = $terminal.created_ms; shell = $terminal.pid
-        session = $Session; folder = $Folder
+        agent = $Agent; session = $Session; folder = $Folder
+        owner = $Owner; ownerStarted = [string]$process.StartTime.ToUniversalTime().Ticks
+    }
+    if ($Agent -eq 'codex' -and $env:CODEX_HOME -and [IO.Path]::IsPathFullyQualified($env:CODEX_HOME)) {
+        $record.codexHome = $env:CODEX_HOME
     }
     $temp = "$path.$PID.tmp"
     try {
@@ -31,14 +37,14 @@ function Save-HerdrCodexCheckpoint([string] $Session, [string] $Folder) {
     }
 }
 
-function Read-HerdrCodexCheckpoint([string] $Path) {
+function Read-HerdrSessionCheckpoint([string] $Path) {
     if (![IO.File]::Exists($Path)) { return }
     try { Get-Content -Raw -LiteralPath $Path -ErrorAction Stop | ConvertFrom-Json }
     catch {}
 }
 
-function Remove-HerdrCodexCheckpoint([string] $Path, [long] $Shell) {
-    $record = Read-HerdrCodexCheckpoint $Path
+function Remove-HerdrSessionCheckpoint([string] $Path, [long] $Shell) {
+    $record = Read-HerdrSessionCheckpoint $Path
     if ($record -and $record.shell -eq $Shell) {
         try { [IO.File]::Delete($Path) } catch {}
     }

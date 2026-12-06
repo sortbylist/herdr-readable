@@ -13,7 +13,9 @@
 ## How it behaves
 
 - 点击 Space 切换工作区，点击 Agent 聚焦对应终端。列表保留 Herdr 的状态点、工作时长、置顶和子 Agent 折叠。状态点随主题显示 working、blocked、done，idle 行文字降低亮度。
-- Session history 居中打开 680 × 478 px 搜索框。本机 Windows Codex 显示当前账户的分页历史，每页最多 50 条。可按标题、目录或 ID 搜索，按开始或最近更新时间排序，筛选归档状态。打开已归档会话前确认取消归档。Claude Code、Pi 和远端 Agent 使用原生会话选择。
+- 启用 `-EnableRecovery` 后，Herdr 的 PowerShell 启动脚本会同步 `cd` 后的进程目录。未命名 Space 跟随首个终端，新 shell 继承当前选中终端的目录。新开的 shell 会自动加载脚本。
+- Herdr Core 重建终端后，上次仍打开且能按 ID 恢复的会话留在 Agents 原分组中。点击 Resume 才在原 Space 打开。Idle 或 Done 的本机 Codex 会话可用 Close and archive。入口位于顶部单终端标签的右键菜单和 Agents 行菜单。
+- Session history 居中打开 680 × 478 px 搜索框。本机 Windows Codex 显示当前账户的分页历史，每页最多 50 条。打开时以所选 Space 中当前终端的目录为准，取不到时使用该 Space 中首个有目录的终端或 Space 的起始目录。默认选中 `CWD`，只看从该目录启动的会话。目录属于 Git 仓库时可选 `Repo`，查看同一仓库内的会话，包括关联的 worktree。`All` 不限目录，没有目录上下文时范围栏只显示 `All`。状态默认选中 `Active`，只显示未归档的会话，切到 `Archived` 可查看归档。可按标题、目录或 ID 搜索，按开始或最近更新时间排序。每行的「⋯」菜单可以归档或取消归档，归档成功后可撤销。点击已归档会话可确认取消归档并继续。Claude Code、Pi 和远端 Agent 使用原生会话选择。
 - Files 和 Changes 的标题栏都有 Expand All 和 Collapse All。Files 批量展开普通目录，目录链接可逐个展开。Changes 按目录树显示 Git 改动，目录默认展开。上下拖动列表和预览之间的分隔线可调整两块区域的高度。两个面板都可直接预览 PNG、JPEG、WebP、GIF 和 BMP（最多 5 MiB）。图片预览支持滚轮和 `−`、`+` 缩放，放大后可以拖动，点击百分比可恢复适应面板。Changes 还支持查看 diff、切换换行、预览 Markdown 和提交改动。搜索框和提交框可用右键粘贴。
 - Files 打开 Markdown 后，可在标题栏用 Preview 和 Source 切换渲染预览与原始内容。打开原始内容时，可用同一行的 Wrap 切换自动换行。
 - Windows 上从 Spaces 打开终端仓库的根目录。从 Files 打开目录或选中文件。从 Changes 选中文件，若已删除则打开最近还存在的父目录。
@@ -21,11 +23,11 @@
 
 ## Built from
 
-`layouts/herdr-readable.json` 基于 Herdr App 的 `main` 布局。根节点左右分栏，左侧 `sheet-side-explorer` 以 `part` 区分顶部、Spaces、Agents、底栏，`agent-session-history` 同时提供常驻按钮和 picker 浮层。右侧沿用 `sheet-tabs`、`sheet-pane`，`files-explorer` 和 `changes-readable` 用 `bare` 放在侧栏堆叠中。底部 `terminal-copy-release` 监听窗口选区事件，布局根的 `terminal_menu` 指向 `terminal-clipboard-menu`。Files 和 Changes 共用 `explorer-menu` 浮层和 PowerShell 启动器。
+`layouts/herdr-readable.json` 基于 Herdr App 的 `main` 布局。根节点左右分栏，左侧 `sheet-side-explorer` 以 `part` 区分顶部、Spaces、Agents、底栏，`agent-session-history` 同时提供常驻按钮和 picker 浮层。右侧 `sheet-tabs-readable` 基于 `sheet-tabs`，统一绘制活动标签主体和两侧圆角的悬停颜色。终端继续使用 `sheet-pane`，`files-explorer` 和 `changes-readable` 用 `bare` 放在侧栏堆叠中。底部 `terminal-copy-release` 监听窗口选区事件，布局根的 `terminal_menu` 指向 `terminal-clipboard-menu`。Files 和 Changes 共用 `explorer-menu` 浮层和 PowerShell 启动器。
 
-模块通过 `exec` 执行 Git，按需执行 Windows PowerShell 或 `sh` 列目录。Files 和 Changes 通过 `readTextFile` 读取用户工作目录内的文件，通过 `watchFolder` 观察改动。侧栏通过 `hc` 查询机器、终端或更新置顶标签。打开历史面板时经 Node.js 启动本机 `codex app-server`，用 stdio 的 `thread/list` 读取历史元数据，确认取消归档时调用 `thread/unarchive`。列表会检查原始工作目录是否存在。Explorer 启动器调用本机 Windows Shell 打开目录或选中文件。模块源码没有独立的网络请求。
+模块通过 `exec` 执行 Git，按需执行 Windows PowerShell 或 `sh` 列目录。Files 和 Changes 通过 `readTextFile` 读取用户工作目录内的文件，通过 `watchFolder` 观察改动。侧栏通过 `hc` 查询机器、终端或更新置顶标签。打开历史面板时经 Node.js 启动本机 `codex app-server`，用 stdio 的 `thread/list` 读取历史元数据，并用 `thread/archive` 和 `thread/unarchive` 更新归档状态。列表会检查原始工作目录是否存在。Explorer 启动器调用本机 Windows Shell 打开目录或选中文件。模块源码没有独立的网络请求。
 
-`recovery/` 收录可选的 Windows 安装模板和 PowerShell 脚本。安装器可在目标用户目录合并 Agent 钩子和 Core 设置。恢复脚本使用 Herdr 的终端恢复协议和本机恢复记录。直接复制布局和模块时，Codex 历史可以用原生 `resume` 打开会话。
+`recovery/` 收录 Windows 安装模板和 PowerShell 脚本。Codex 通过 Windows Restart Manager 只读查询会话锁和进程归属，并从会话文件首条元数据辨识用户对话。启用 `-EnableRecovery` 后，Herdr 菜单可为新建的 Claude Code 对话指定并登记会话 ID。会话绑定保存在 `%LOCALAPPDATA%\herdr-session-recovery\previous-sessions`，显示状态存在模块自己的本地存储。Space、Tab 和窗格由 Core 保存。Close and archive 复用普通关闭命令，在 App 模型确认目标已经关闭后用预先识别的 ID 调用 `thread/archive`。直接复制布局和模块时，Codex 历史仍可以用原生 `resume` 打开会话。
 
 ## Watch out
 
@@ -35,7 +37,7 @@ Explorer 只用于本机可识别的 Windows 路径。Git 根目录取被点击 
 
 ## Done when
 
-- 七个自定义模块都通过 `herdr-app check`。切换到 `herdr-readable` 后正常渲染。
+- 自定义模块通过 `herdr-app check`。切换到 `herdr-readable` 后正常渲染，悬停活动标签时主体和两侧圆角同步变色。
 - 能搜索多页和已归档的 Codex 会话，切换两种时间排序，并按选中的会话 ID 打开。
 - 长 diff 行换行时行号、文字和底色对齐，Markdown 能开预览。
 - Windows 终端选区释放后可从剪贴板取出文字，右键 Copy 和 Paste 可用。

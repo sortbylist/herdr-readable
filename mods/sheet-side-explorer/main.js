@@ -1,6 +1,7 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { checking, closeOverlay, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { ArchiveAction } from "./agent-archive.js";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
@@ -12,6 +13,11 @@ export default class SheetSide extends View {
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
     const persist = !checking();
+    if (this.part === "archive" && persist) {
+      this.archive = new ArchiveAction(options, () => closeOverlay(options.overlay));
+      this.archive.bind(cx);
+      return;
+    }
     if (this.part === "spaces") {
       this.spaces = new SpaceList(cx, persist);
       this.scroll = ScrollHandle.new();
@@ -56,8 +62,8 @@ export default class SheetSide extends View {
   // "Agents 12": the window has no status row to count them. Grouped by space, no
   // "Needs you" group says how many need you, so the heading does.
   agentsTitle(t) {
-    const list = agents();
-    const needs = groupedBySpace() ? list.filter(a => a.status === "blocked").length : 0;
+    const list = this.agents.entries();
+    const needs = groupedBySpace() ? list.filter(a => a.status === "blocked" && !a.resume).length : 0;
     return h_flex().gap(6).items_center().child("Agents")
       .when(list.length > 0, el => el.child(div().text_color(t.dim).opacity(0.8).child(String(list.length))))
       .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`${needs} ${needs === 1 ? "needs" : "need"} you`)));
@@ -130,24 +136,46 @@ export default class SheetSide extends View {
 
   agentList(t, narrow) {
     const grouped = groupedBySpace();
+    const rows = this.agents.rows(t, narrow);
     const sort = this.button(t, "sheet-agent-sort", grouped ? "layers" : "clock",
       `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
       () => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }));
     return v_flex().size_full().min_h(0).text_size(13)
       .when(!narrow, el => el.child(this.heading(t, this.agentsTitle(t)).mx(8).mt(6).child(sort)))
-      .when(!narrow && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
+      .when(!narrow && rows.length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))
       .child(v_flex().id("sheet-agents").flex_1().min_h(0).px(narrow ? 0 : 8)
-        .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, narrow)))
+        .overflow_y_scrollbar().mode("hover").children(rows))
       .when(narrow, el => el.child(h_flex().h(28).flex_none().items_center().justify_center()
         .child(div().id("sheet-agents-expand").text_color(t.dim).hover(s => s.text_color(t.foreground)).tooltip("Expand sidebar")
           .on_click(toggleSidebar).child("»"))));
   }
 
+  archiveAction(t) {
+    const action = this.archive;
+    const state = action?.state ?? "binding";
+    const message = {
+      binding: "Identifying the saved Codex conversation…",
+      closing: "Closing the terminal…",
+      archiving: "Archiving the Codex conversation…",
+      retry: "The terminal closed, but archiving failed. Retry uses the same conversation ID.",
+    }[state];
+    const button = (label, primary, click) => h_flex().id(`archive-${label}`).h(26).px(9).items_center().rounded(5)
+      .bg(primary ? t.accent : t.input).text_color(primary ? t.accent_foreground : t.foreground)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).cursor_pointer().on_click(click).child(label);
+    return v_flex().w_full().p(14).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
+      .child(h_flex().gap(8).child(icon("archive", 15)).child(div().flex_1().min_w(0).child(message)))
+      .when(state === "binding" || state === "retry", el => el.child(
+        h_flex().gap(7).justify_end()
+          .child(button(state === "retry" ? "Dismiss" : "Cancel", false, () => action?.cancel()))
+          .when(state === "retry", row => row.child(button("Retry archive", true, (_e, cx) => action.retry(cx))))));
+  }
+
   render() {
     const t = theme();
     if (this.menu) return this.menu.render(t);
+    if (this.part === "archive") return this.archiveAction(t);
     const root = layout();
     const node = findNode(root, SIDEBAR.id);
     const width = node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
