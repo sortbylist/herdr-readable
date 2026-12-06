@@ -12,7 +12,7 @@
 
 ## How it behaves
 
-- 点击 Space 切换工作区，点击 Agent 聚焦对应终端。列表保留 Herdr 的状态点、工作时长、置顶和子 Agent 折叠。状态点随主题显示 working、blocked、done，idle 行文字降低亮度。
+- 点击 Space 切换工作区，点击 Agent 聚焦对应终端。列表保留 Herdr 的状态点、工作时长、置顶和子 Agent 折叠。Agents 侧栏从本轮完成起显示 Done 3 分钟，随后自动归入 Idle。首次查看时蓝点消失，卡片留在 Done 分组，且不会重新计时。开始新任务或需要处理时，立即显示 Working 或 Needs you。
 - 启用 `-EnableRecovery` 后，Herdr 的 PowerShell 启动脚本会同步 `cd` 后的进程目录。未命名 Space 跟随首个终端，新 shell 继承当前选中终端的目录。新开的 shell 会自动加载脚本。
 - Herdr Core 重建终端后，上次仍打开且能按 ID 恢复的会话留在 Agents 原分组中。点击 Resume 才在原 Space 打开。Idle 或 Done 的本机 Codex 会话可用 Close and archive。入口位于顶部单终端标签的右键菜单和 Agents 行菜单。
 - Session history 居中打开 680 × 478 px 搜索框。本机 Windows Codex 显示当前账户的分页历史，每页最多 50 条。打开时以所选 Space 中当前终端的目录为准，取不到时使用该 Space 中首个有目录的终端或 Space 的起始目录。默认选中 `CWD`，只看从该目录启动的会话。目录属于 Git 仓库时可选 `Repo`，查看同一仓库内的会话，包括关联的 worktree。`All` 不限目录，没有目录上下文时范围栏只显示 `All`。状态默认选中 `Active`，只显示未归档的会话，切到 `Archived` 可查看归档。可按标题、目录或 ID 搜索，按开始或最近更新时间排序。每行的「⋯」菜单可以归档或取消归档，归档成功后可撤销。点击已归档会话可确认取消归档并继续。Claude Code、Pi 和远端 Agent 使用原生会话选择。

@@ -134,9 +134,9 @@ export default class SheetSide extends View {
         .children(spaceRows));
   }
 
-  agentList(t, narrow) {
+  agentList(t, narrow, cx) {
     const grouped = groupedBySpace();
-    const rows = this.agents.rows(t, narrow);
+    const rows = this.agents.rows(t, narrow, cx);
     const sort = this.button(t, "sheet-agent-sort", grouped ? "layers" : "clock",
       `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
       () => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }));
@@ -172,7 +172,7 @@ export default class SheetSide extends View {
           .when(state === "retry", row => row.child(button("Retry archive", true, (_e, cx) => action.retry(cx))))));
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     if (this.menu) return this.menu.render(t);
     if (this.part === "archive") return this.archiveAction(t);
@@ -184,7 +184,7 @@ export default class SheetSide extends View {
     switch (this.part) {
       case "top": return this.top(t, narrow, window()?.platform === "macos", width);
       case "foot": return this.footer(t, narrow);
-      case "agents": return this.agents ? this.agentList(t, narrow) : div().size_full();
+      case "agents": return this.agents ? this.agentList(t, narrow, cx) : div().size_full();
       default: return this.spaces ? this.spaceList(t, narrow, window()?.platform === "macos", width) : div().size_full();
     }
   }

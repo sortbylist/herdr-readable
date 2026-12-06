@@ -7,6 +7,7 @@ import { AgentRecovery, titleFor } from "./agent-recovery.js";
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
 const sections = { blocked: "Needs you", done: "Done", working: "Working", idle: "Idle" };
+const RECENT_DONE_MS = 3 * 60 * 1000;
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
 
 // Keep the same title rules as the shipped Agents list.
@@ -87,6 +88,8 @@ export class AgentList {
     this.folded = new Set();
     try { this.folded = new Set(JSON.parse(localStorage.getItem("agents.folded") ?? "[]")); } catch {}
     this.recovery = new AgentRecovery(cx, persist);
+    this.nextExpiry = null;
+    this.expiryTimer = null;
     this.pendingPins = new Map();
     this.writingPins = new Set();
     this.restoringPins = new Set();
@@ -100,6 +103,32 @@ export class AgentList {
   entries() {
     const live = agents();
     return [...live, ...this.recovery.entries()];
+  }
+
+  recentCompletions(list, now, cx) {
+    let nextExpiry = Infinity;
+    const display = list.map(agent => {
+      if (agent.resume || (agent.status !== "done" && agent.status !== "idle")) return agent;
+      const completedAt = this.changed[agent.address]?.completedAt;
+      if (completedAt == null) return agent;
+      const expiry = completedAt + RECENT_DONE_MS;
+      const status = expiry > now ? "done" : "idle";
+      if (expiry > now) nextExpiry = Math.min(nextExpiry, expiry);
+      const viewedDone = status === "done" && agent.status === "idle";
+      return agent.status === status && !viewedDone ? agent : { ...agent, status, viewedDone };
+    });
+    if (nextExpiry !== this.nextExpiry) {
+      this.expiryTimer?.cancel();
+      this.nextExpiry = nextExpiry;
+      this.expiryTimer = Number.isFinite(nextExpiry)
+        ? cx.timer.after(nextExpiry - now, cx => {
+          this.expiryTimer = null;
+          this.nextExpiry = null;
+          cx.notify();
+        })
+        : null;
+    }
+    return display;
   }
 
   restorePins(all) {
@@ -174,8 +203,15 @@ export class AgentList {
     for (const a of list) {
       const status = a.status === "done" ? "idle" : a.status;
       const previous = this.changed[a.address];
-      if ((previous?.s ?? previous?.status) === status) continue;
-      this.changed[a.address] = { s: status, at: now };
+      const previousStatus = previous?.s ?? previous?.status;
+      let completedAt;
+      if (a.status === "done" || (status === "idle" && previousStatus === "working")) {
+        completedAt = a.since ?? previous?.completedAt ?? now;
+      } else if (status === "idle" && (a.since == null || a.since === previous?.completedAt)) {
+        completedAt = previous?.completedAt;
+      }
+      if (previousStatus === status && previous?.completedAt === completedAt) continue;
+      this.changed[a.address] = { s: status, at: completedAt ?? now, completedAt };
       dirty = true;
     }
     if (!dirty) return;
@@ -248,10 +284,10 @@ export class AgentList {
           .on_click((_e, cx) => {
             cx.stop_propagation();
             startArchive(a);
-          }).child(svg("mods/workspace-chrome/archive.svg").size(14))));
+          }).child(svg("mods/workspace-chrome/archive.svg").size(14))))
       .when(a.resume || this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim)
         .child(a.resume ? (this.recovery.opening.has(a.resume.key) ? "Opening…" : "Resume") : duration)))
-      .child(mark(t, a.status, byPriority && !a.pinned, Boolean(a.resume)));
+      .child(mark(t, a.viewedDone ? null : a.status, byPriority && !a.pinned, Boolean(a.resume)));
   }
 
   select(agent, cx) {
@@ -259,7 +295,7 @@ export class AgentList {
     else run("pane.focus", { pane: agent.pane });
   }
 
-  subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority) {
+  subRow(t, parent, { terminal: k, status, viewedDone, lines }, shown, listed, byPriority) {
     const pic = appIcon(k.program, 14, t);
     return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28).pr(8).rounded(7).flex_none().items_center()
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
@@ -269,13 +305,16 @@ export class AgentList {
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
-      .child(mark(t, status, byPriority));
+      .child(mark(t, viewedDone ? null : status, byPriority));
   }
 
-  rows(t, rail) {
+  rows(t, rail, cx) {
     const all = terminals();
     if (this.persist) this.restorePins(all);
-    const list = this.entries().map(agent => {
+    const entries = this.entries();
+    const now = Date.now();
+    this.track(entries.filter(agent => !agent.resume), now);
+    const list = this.recentCompletions(entries, now, cx).map(agent => {
       const request = this.pendingPins.get(agent.address);
       if (!request?.visible) return agent;
       if (request.accepted && agent.pinned === request.pinned) {
@@ -284,7 +323,7 @@ export class AgentList {
       }
       return { ...agent, pinned: request.pinned };
     });
-    const listed = new Map(list.map(a => [a.address, a.status]));
+    const listed = new Map(list.map(a => [a.address, a]));
     const families = new Map();
     for (const k of all) {
       if (!k.parent || k.state !== "live") continue;
@@ -295,16 +334,16 @@ export class AgentList {
       const members = families.get(parent) ?? [];
       return members.flatMap((k, i) => {
         const last = i === members.length - 1;
-        const status = listed.get(k.address) ?? (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
-        return [{ terminal: k, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"])];
+        const entry = listed.get(k.address);
+        const status = entry?.status ?? (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
+        return [{ terminal: k, status, viewedDone: entry?.viewedDone, lines: [...lead, last ? "└" : "├"] },
+          ...tree(k.address, [...lead, last ? "" : "│"])];
       });
     };
     const helpers = new Map(list.map(a => [a.address, a.resume ? [] : tree(a.address)]));
     const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
     const status = a => [a.status, ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
-    const now = Date.now();
-    this.track(list.filter(agent => !agent.resume), now);
     const top = list.filter(a => rail || a.pinned || !nested.has(a.address)).map(a => ({ agent: a, state: status(a) }));
     const byPriority = !groupedBySpace();
     if (byPriority) top.sort((a, b) => urgency(b.state) - urgency(a.state)
@@ -325,7 +364,7 @@ export class AgentList {
       .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .tooltip(`${a.resume ? "Click to resume · " : ""}${a.space_name} · ${a.tab_name}`).on_click((_e, cx) => this.select(a, cx))
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
-      .child(mark(t, a.status, true, Boolean(a.resume)))));
+      .child(mark(t, a.viewedDone ? null : a.status, true, Boolean(a.resume)))));
 
     const titles = labelsFor(ordered.map(({ agent }) => agent));
     const shown = focused()?.agent;
@@ -340,7 +379,8 @@ export class AgentList {
     return groups.flatMap(({ id, label, members, state }) => {
       const idle = state === "idle";
       const open = idle ? this.idleOpen : !this.folded.has(id);
-      const top = members.reduce((top, { agent }) => urgency(agent.status) > urgency(top) ? agent.status : top, null);
+      const top = members.reduce((top, { agent }) =>
+        !agent.viewedDone && urgency(agent.status) > urgency(top) ? agent.status : top, null);
       const header = h_flex().id(`agent-section-${id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().text_size(11.5)
         .text_color(idle ? t.muted : t[state] ?? t.dim).child(div().font_medium().truncate().child(label))
         .when(byPriority || !open, el => el.child(div().text_color(t.dim).child(String(members.length))))
