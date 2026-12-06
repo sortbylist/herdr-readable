@@ -14,3 +14,6 @@ Modified upstream material:
 - mods/changes-readable adapts the shipped changes module for wrapping,
   Markdown preview, clipboard and Explorer actions.
 - mods/terminal-clipboard-menu adapts the shipped menu for Copy and Paste.
+
+The Actions controls and saved action format are adapted from Herdr T3
+(https://github.com/JinJieBeWater/herdr-t3), licensed under Apache-2.0.
