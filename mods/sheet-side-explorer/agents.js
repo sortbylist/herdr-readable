@@ -1,5 +1,5 @@
 import { div, image, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { Button, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
 import { canArchive, startArchive } from "./agent-archive.js";
 import { AgentRecovery, titleFor } from "./agent-recovery.js";
@@ -238,15 +238,17 @@ export class AgentList {
             this.togglePin(a, cx);
           })
           .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
-      .when(canArchive(a) &&
-        (this.hovered === a.address || this.archiveMenu === a.address), el => el.child(
-        div().id(`agent-actions-${a.address}`).px(4).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
-          .hover(style => style.bg(t.hover).text_color(t.foreground)).tooltip("Session actions")
+      .when(canArchive(a), el => el.child(
+        Button.new(`agent-archive-${a.address}`).size(19).flex_none().flex().items_center().justify_center()
+          .rounded(4).text_color(t.dim).cursor_pointer().tab_stop(true)
+          .hover(style => style.bg(t.selected).text_color(t.foreground))
+          .focus(style => style.bg(t.selected).text_color(t.foreground))
+          .accessibility_label("Close and archive").tooltip("Close and archive")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
             cx.stop_propagation();
-            this.archiveMenu = this.archiveMenu === a.address ? null : a.address;
-            cx.notify();
-          }).child("⋯")))
+            startArchive(a);
+          }).child(svg("mods/workspace-chrome/archive.svg").size(14))));
       .when(a.resume || this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim)
         .child(a.resume ? (this.recovery.opening.has(a.resume.key) ? "Opening…" : "Resume") : duration)))
       .child(mark(t, a.status, byPriority && !a.pinned, Boolean(a.resume)));
