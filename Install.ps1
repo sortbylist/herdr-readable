@@ -8,7 +8,8 @@ $recoveryDir = Join-Path $env:LOCALAPPDATA 'herdr-session-recovery'
 $backupDir = Join-Path $env:LOCALAPPDATA ('herdr-customization-backups\' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $recoverySource = Join-Path $PSScriptRoot 'recovery'
 $settingsPath = Join-Path $appDir 'settings.json'
-$coreConfigPath = Join-Path $env:APPDATA 'herdr-core\config.toml'
+$coreConfigRoot = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { $env:APPDATA }
+$coreConfigPath = Join-Path $coreConfigRoot 'herdr-core\config.toml'
 $profilePath = $PROFILE.CurrentUserAllHosts
 $codexDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
 
@@ -31,20 +32,22 @@ function Write-Config($path, $value) {
     $value | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
 }
 
-function Merge-SessionStart($path, $agent, $entry) {
+function Remove-LegacySessionStart($path, $agent) {
     $config = Read-Config $path
-    if ($null -eq $config['hooks']) { $config['hooks'] = @{} }
-    if ($config['hooks'] -isnot [System.Collections.IDictionary]) { throw "Expected a hooks object in $path" }
-    $sessionStart = foreach ($existing in ($config['hooks']['SessionStart'] ?? @())) {
-        $existing['hooks'] = @($existing['hooks'] | Where-Object {
+    if ($config['hooks'] -isnot [System.Collections.IDictionary]) { return }
+    $changed = $false
+    $sessionStart = @(foreach ($existing in ($config['hooks']['SessionStart'] ?? @())) {
+        $remaining = @($existing['hooks'] | Where-Object {
             $_.command -notmatch ('(?i)herdr-session-recovery[\\/]+register\.ps1"?\s+-Agent\s+' + $agent + '\s*$')
         })
-        if ($existing['hooks'].Count) { $existing }
-    }
-    foreach ($hook in $entry.hooks) {
-        $hook.command = $hook.command.Replace('__HERDR_RECOVERY_SCRIPT__', (Join-Path $recoveryDir 'register.ps1'))
-    }
-    $config['hooks']['SessionStart'] = @($sessionStart | Where-Object { $null -ne $_ }) + @($entry)
+        if ($remaining.Count -eq $existing['hooks'].Count) { $existing; continue }
+        $changed = $true
+        if ($remaining.Count) { $existing['hooks'] = $remaining; $existing }
+    })
+    if (!$changed) { return }
+    if ($sessionStart.Count) { $config['hooks']['SessionStart'] = $sessionStart }
+    else { $null = $config['hooks'].Remove('SessionStart') }
+    if (!$config['hooks'].Count) { $null = $config.Remove('hooks') }
     return $config
 }
 
@@ -58,20 +61,38 @@ if (-not $appSettings['layouts'].Contains('herdr-readable')) {
 }
 
 $updates = @()
-$profileAddition = ''
-if ($EnableRecovery) {
-    $hookTemplates = Read-Config (Join-Path $recoverySource 'session-start.json')
+$cleanProfile = $null
+$legacyRecoveryFiles = @('claude-recovery.json', 'register.ps1', 'console.ps1', 'restore-profile.ps1', 'track-codex.ps1')
+$recoveryEnabled = $EnableRecovery -or (
+    [IO.File]::Exists((Join-Path $recoveryDir 'shell-init.ps1')) -and [IO.File]::Exists($coreConfigPath) -and
+    (Get-Content -Raw -LiteralPath $coreConfigPath) -match 'herdr-session-recovery[\\/]+shell-init\.ps1')
+if ($recoveryEnabled) {
+    $programsPath = Join-Path $appDir 'programs.json'
+    $programsConfig = Read-Config $programsPath
+    if ($null -eq $programsConfig['programs']) { $programsConfig['programs'] = @{} }
+    $launcher = Join-Path $recoveryDir 'launch-agent.ps1'
     foreach ($agent in @('codex', 'claude')) {
-        if (-not (Get-Command $agent -ErrorAction SilentlyContinue)) {
-            Write-Host "$agent was not found on PATH. Re-run with -EnableRecovery after installing it to add its hook."
-            continue
-        }
         $hookPath = if ($agent -eq 'codex') { Join-Path $codexDir 'hooks.json' } else { Join-Path $env:USERPROFILE '.claude\settings.json' }
-        $updates += @{ Path = $hookPath; Backup = "$agent\$(Split-Path -Leaf $hookPath)"; Config = (Merge-SessionStart $hookPath $agent $hookTemplates[$agent]) }
+        $cleanHooks = Remove-LegacySessionStart $hookPath $agent
+        if ($null -ne $cleanHooks) {
+            $updates += @{ Path = $hookPath; Backup = "$agent\$(Split-Path -Leaf $hookPath)"; Config = $cleanHooks }
+        }
+        $program = $programsConfig['programs'][$agent] ?? @{}
+        if ($agent -eq 'codex') {
+            if ($program['run'] -contains $launcher) { $null = $program.Remove('run') }
+        } elseif ((Get-Command $agent -CommandType Application,ExternalScript -ErrorAction SilentlyContinue) -and
+            (!$program['run'] -or $program['run'] -contains $launcher)) {
+            $program['run'] = @('pwsh.exe', '-NoLogo', '-NoProfile', '-File', $launcher, $agent)
+            $programsConfig['programs'][$agent] = $program
+        }
     }
+    $updates += @{ Path = $programsPath; Backup = 'app\programs.json'; Config = $programsConfig }
     $profileText = if ([IO.File]::Exists($profilePath)) { Get-Content -Raw -LiteralPath $profilePath } else { '' }
-    if ($profileText -notmatch 'herdr-session-recovery[\\/]+restore-profile\.ps1') {
-        $profileAddition = Get-Content -Raw -LiteralPath (Join-Path $recoverySource 'profile-fragment.txt')
+    $legacyProfile = (Get-Content -Raw -LiteralPath (Join-Path $recoverySource 'profile-fragment.txt')).Trim() -split '\r?\n'
+    $profilePattern = '(?m)^[ \t]*' + (($legacyProfile | ForEach-Object { [regex]::Escape($_) }) -join '\r?\n') + '(?:\r?\n|$)'
+    if ($profileText -match $profilePattern) { $cleanProfile = $profileText -replace $profilePattern, '' }
+    elseif ($profileText -match 'herdr-session-recovery[\\/]+restore-profile\.ps1') {
+        Write-Host "The Herdr block in $profilePath was customized and needs manual cleanup."
     }
     $coreText = if ([IO.File]::Exists($coreConfigPath)) { Get-Content -Raw -LiteralPath $coreConfigPath } else { '' }
     $firstTable = [regex]::Match($coreText, '(?m)^[ \t]*\[')
@@ -79,6 +100,15 @@ if ($EnableRecovery) {
     $tail = if ($firstTable.Success) { $coreText.Substring($firstTable.Index) } else { '' }
     $restorePattern = '(?m)^([ \t]*restore_screen[ \t]*=[ \t]*)(?:true|false)(?=[ \t]*(?:#|$|\r))'
     $top = if ($top -match $restorePattern) { $top -replace $restorePattern, '${1}true' } else { "restore_screen = true`r`n" + $top }
+    $init = Join-Path $recoveryDir 'shell-init.ps1'
+    $shell = @('pwsh.exe', '-NoLogo', '-NoExit', '-Command', (". '" + $init.Replace("'", "''") + "'"))
+    $shellLine = 'shell = ' + (ConvertTo-Json -InputObject $shell -Compress)
+    $shellPattern = '(?m)^[ \t]*(?:shell|"shell"|''shell'')[ \t]*=.*$'
+    if ($top -match $shellPattern) {
+        if (!$top.Contains($shellLine)) { throw "Recovery needs the default shell entry in $coreConfigPath. An existing custom shell was found." }
+    } else {
+        $top = "$shellLine`r`n" + $top
+    }
 }
 
 $layoutName = 'herdr-readable.json'
@@ -93,26 +123,38 @@ foreach ($script in $recoveryScripts) {
     Save-Original (Join-Path $recoveryDir $script.Name) "recovery\$($script.Name)"
 }
 foreach ($update in $updates) { Save-Original $update.Path $update.Backup }
-if ($EnableRecovery) { Save-Original $coreConfigPath 'core\config.toml' }
-if ($profileAddition) { Save-Original $profilePath 'powershell\profile.ps1' }
+if ($recoveryEnabled) {
+    Save-Original $coreConfigPath 'core\config.toml'
+    foreach ($legacy in $legacyRecoveryFiles) { Save-Original (Join-Path $recoveryDir $legacy) "recovery\$legacy" }
+}
+if ($null -ne $cleanProfile) { Save-Original $profilePath 'powershell\profile.ps1' }
 
 $null = New-Item -ItemType Directory -Path (Join-Path $appDir 'layouts'), (Join-Path $appDir 'mods'), $recoveryDir -Force
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot "layouts\$layoutName") -Destination (Join-Path $appDir 'layouts') -Force
+$originalTabsStore = Join-Path $appDir 'data\sheet-tabs\store.json'
+$readableTabsStore = Join-Path $appDir 'data\sheet-tabs-readable\store.json'
+if ((Test-Path -LiteralPath $originalTabsStore -PathType Leaf) -and -not (Test-Path -LiteralPath $readableTabsStore)) {
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $readableTabsStore) -Force
+    Copy-Item -LiteralPath $originalTabsStore -Destination $readableTabsStore
+}
 foreach ($mod in $mods) {
     Copy-Item -LiteralPath $mod.FullName -Destination (Join-Path $appDir 'mods') -Recurse -Force
 }
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "layouts\$layoutName") -Destination (Join-Path $appDir 'layouts') -Force
 foreach ($script in $recoveryScripts) {
     Copy-Item -LiteralPath $script.FullName -Destination $recoveryDir -Force
 }
 Write-Config $settingsPath $appSettings
 foreach ($update in $updates) { Write-Config $update.Path $update.Config }
-if ($EnableRecovery) {
+if ($recoveryEnabled) {
     $null = New-Item -ItemType Directory -Path (Split-Path -Parent $coreConfigPath) -Force
     Set-Content -LiteralPath $coreConfigPath -Value ($top + $tail) -NoNewline -Encoding utf8NoBOM
+    foreach ($legacy in $legacyRecoveryFiles) {
+        $path = Join-Path $recoveryDir $legacy
+        if ([IO.File]::Exists($path)) { Remove-Item -LiteralPath $path }
+    }
 }
-if ($profileAddition) {
-    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $profilePath) -Force
-    Add-Content -LiteralPath $profilePath -Value ("`r`n" + $profileAddition) -Encoding utf8NoBOM
+if ($null -ne $cleanProfile) {
+    Set-Content -LiteralPath $profilePath -Value $cleanProfile -NoNewline -Encoding utf8NoBOM
 }
 
 if (Test-Path -LiteralPath $backupDir) { Write-Host "Previous files backed up in $backupDir" }

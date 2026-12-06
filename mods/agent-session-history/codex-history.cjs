@@ -1,16 +1,31 @@
-const { spawn } = require("node:child_process");
-const { statSync } = require("node:fs");
-const { isAbsolute, join } = require("node:path");
+const { execFile, spawn, spawnSync } = require("node:child_process");
+const { realpathSync, statSync } = require("node:fs");
+const { isAbsolute, join, resolve, sep } = require("node:path");
 const { createInterface } = require("node:readline");
+const { promisify } = require("node:util");
 
-const unarchiveId = process.argv[2];
-if (unarchiveId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(unarchiveId)) {
-  throw new Error("Invalid Codex session ID");
+const [action = "list", target, ...args] = process.argv.slice(2);
+const threadId = action === "list" ? undefined : target;
+if (action === "terminal-session") {
+  if (!/^t[0-9a-z]+$/.test(threadId ?? "") || !process.env.LOCALAPPDATA) {
+    throw new Error("Expected a local Herdr terminal");
+  }
+  const script = join(process.env.LOCALAPPDATA, "herdr-session-recovery", "archive-session.ps1");
+  const result = spawnSync("pwsh.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", script, "-Terminal", threadId], {
+    windowsHide: true, stdio: ["ignore", "inherit", "inherit"], timeout: 8000,
+  });
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
+if (action !== "list" && (!["archive", "unarchive"].includes(action) ||
+  !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(threadId ?? ""))) {
+  throw new Error("Invalid Codex session action or ID");
 }
 
 const server = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/c", "codex", "app-server", "--listen", "stdio://"], {
   windowsHide: true,
   stdio: ["pipe", "pipe", "ignore"],
+  env: action === "archive" && args[0] && isAbsolute(args[0]) ? { ...process.env, CODEX_HOME: args[0] } : process.env,
 });
 const replies = createInterface({ input: server.stdout });
 const timeout = setTimeout(() => fail("Codex history request timed out"), 25000);
@@ -19,6 +34,8 @@ let archived = false;
 const cursors = new Set();
 const sessions = new Map();
 const folders = new Map();
+const folderKeys = new Map();
+const execGit = promisify(execFile);
 
 function recoveryLauncher() {
   if (!process.env.LOCALAPPDATA) return null;
@@ -69,17 +86,68 @@ function availableFolder(folder) {
   return folders.get(folder);
 }
 
+function folderKey(folder) {
+  if (typeof folder !== "string" || !isAbsolute(folder)) return null;
+  if (!folderKeys.has(folder)) {
+    let normalized = resolve(folder);
+    try {
+      normalized = realpathSync.native(normalized);
+    } catch {}
+    folderKeys.set(folder, process.platform === "win32" ? normalized.toLowerCase() : normalized);
+  }
+  return folderKeys.get(folder);
+}
+
+async function git(folder, args) {
+  try {
+    const { stdout } = await execGit("git", ["-C", folder, ...args], { windowsHide: true, timeout: 2500 });
+    return stdout;
+  } catch {
+    return "";
+  }
+}
+
+async function gitRepo(folder) {
+  return folderKey((await git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).replace(/\r?\n$/, ""));
+}
+
+async function sessionScopes(folder, entries) {
+  const cwd = folderKey(folder);
+  if (!cwd) return { cwd: false, repo: false };
+  const repo = availableFolder(folder) ? await gitRepo(folder) : null;
+  const worktrees = repo ? (await git(folder, ["worktree", "list", "--porcelain", "-z"]))
+    .split("\0").filter(line => line.startsWith("worktree ")).map(line => folderKey(line.slice(9))).filter(Boolean) : [];
+  const candidates = new Map();
+  for (const session of entries) {
+    const key = folderKey(session.cwd);
+    session.sameCwd = key === cwd;
+    if (!repo || !key || !session.folderAvailable || session.sameCwd) continue;
+    if (!worktrees.length || worktrees.some(root => key === root || key.startsWith(root.endsWith(sep) ? root : root + sep))) {
+      candidates.set(key, session.cwd);
+    }
+  }
+  const matches = new Set(repo ? [cwd] : []);
+  const pending = [...candidates];
+  for (let offset = 0; offset < pending.length && !finished; offset += 6) {
+    await Promise.all(pending.slice(offset, offset + 6).map(async ([key, path]) => {
+      if (await gitRepo(path) === repo) matches.add(key);
+    }));
+  }
+  for (const session of entries) session.sameRepo = matches.has(folderKey(session.cwd));
+  return { cwd: true, repo: Boolean(repo) };
+}
+
 server.on("error", error => fail(error.message));
 server.on("exit", () => fail("Codex closed before returning its session history"));
 server.stdin.on("error", error => fail(error.message));
-replies.on("line", line => {
+replies.on("line", async line => {
   if (finished) return;
   try {
     const response = JSON.parse(line);
     if (response.id === 1 && response.result) {
       send({ method: "initialized" });
-      if (unarchiveId) send({ id: 3, method: "thread/unarchive", params: { threadId: unarchiveId } });
-      else list(null);
+      if (action === "list") list(null);
+      else send({ id: 3, method: `thread/${action}`, params: { threadId } });
     } else if (response.id === 2 && Array.isArray(response.result?.data)) {
       for (const thread of response.result.data) {
         if (typeof thread.id !== "string") continue;
@@ -100,10 +168,12 @@ replies.on("line", line => {
         cursors.clear();
         list(null);
       } else {
-        finish({ launcher: recoveryLauncher(), sessions: [...sessions.values()] });
+        const entries = [...sessions.values()];
+        const scopes = await sessionScopes(target, entries);
+        if (!finished) finish({ launcher: recoveryLauncher(), sessions: entries, scopes });
       }
     } else if (response.id === 3 && response.result) {
-      finish({ unarchived: true });
+      finish({ archived: action === "archive" });
     } else if (response.error && [1, 2, 3].includes(response.id)) {
       fail(response.error.message);
     }

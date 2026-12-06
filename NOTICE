@@ -8,6 +8,8 @@ Modified upstream material:
   panel, sidebar, history and clipboard modules.
 - mods/sheet-side-explorer adapts the shipped sheet-side module and integrates
   the Windows project menu.
+- mods/sheet-tabs-readable adapts the shipped sheet-tabs module so the active
+  tab and its rounded feet share a hover color.
 - mods/files-explorer adapts the shipped files module for Windows Explorer.
 - mods/changes-readable adapts the shipped changes module for wrapping,
   Markdown preview, clipboard and Explorer actions.

@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, focused, knownAgents, openOverlay, props, run, shared, spaces, theme, window } from "herdr";
+import { h_flex, v_flex, Input, InputState, Popup, ScrollHandle } from "gpui-base";
+import { appHome, checking, closeOverlay, exec, focused, knownAgents, openOverlay, panes, props, run, shared, spaces, theme, window } from "herdr";
 import { withInputPaste } from "./input-paste.js";
 
 const mod = "agent-session-history";
@@ -11,7 +11,8 @@ const rowHeight = 44;
 const visibleRows = 7;
 const pageSize = 50;
 const historyScript = () => `${appHome()}/mods/${mod}/codex-history.cjs`;
-const filters = [["all", "All"], ["active", "Unarchived"], ["archived", "Archived"]];
+const filters = [["active", "Active"], ["archived", "Archived"]];
+const allScope = ["all", "All", "All sessions on this machine"];
 
 function localTime(seconds) {
   if (!Number.isFinite(seconds)) return "—";
@@ -29,7 +30,9 @@ export default class AgentSessionHistory extends View {
     this.at = 0;
     this.page = 0;
     this.query = "";
-    this.filter = "all";
+    this.filter = "active";
+    this.scope = "all";
+    this.scopes = [allScope];
     this.sortKey = "updatedAt";
     this.sortDirection = -1;
     this.handle = cx.focus_handle();
@@ -57,11 +60,12 @@ export default class AgentSessionHistory extends View {
 
   openPicker() {
     const space = spaces().find(space => space.active);
-    if (!space) return;
     const focus = focused();
+    const folder = space && ((focus?.space === space.id && focus.cwd)
+      || panes().find(pane => pane.cwd && space.tabs?.some(tab => tab.id === pane.tab))?.cwd
+      || space.folder);
     openOverlay({ mod, kind: "dialog", width: 680, height: 478, props: {
-      picker: true, space: space.id, machine: space.machine,
-      folder: (focus?.space === space.id && focus.cwd) || space.folder,
+      picker: true, space: space?.id ?? null, machine: space?.machine ?? null, folder: folder ?? null,
     } });
   }
 
@@ -76,10 +80,12 @@ export default class AgentSessionHistory extends View {
   }
 
   selectAgent(agent, cx) {
-    if (this.unarchiving) return;
+    if (this.archivePending) return;
     this.agent = agent;
     this.pasteOpen = false;
     this.archiveChoice = null;
+    this.sessionMenu = null;
+    this.undoSession = null;
     this.actionError = "";
     this.sessions = [];
     this.message = "";
@@ -96,14 +102,19 @@ export default class AgentSessionHistory extends View {
     cx.notify();
     cx.spawn(async cx => {
       try {
-        const result = await exec("node", [historyScript()], { timeout: 28000 });
+        const result = await exec("node", [historyScript(), "list", this.target.folder ?? ""], { timeout: 28000 });
         if (request !== this.request) return;
         if (result.code !== 0) throw new Error("Could not read Codex sessions");
-        const { launcher, sessions } = JSON.parse(result.stdout);
+        const { launcher, sessions, scopes } = JSON.parse(result.stdout);
         this.launcher = launcher;
         this.sessions = sessions;
+        this.scopes = [];
+        if (scopes.cwd) this.scopes.push(["cwd", "CWD", `Sessions started in ${this.target.folder}`]);
+        if (scopes.repo) this.scopes.push(["repo", "Repo", "This Git repository, including its linked worktrees"]);
+        this.scopes.push(allScope);
+        this.scope = scopes.cwd ? "cwd" : "all";
         this.sortSessions();
-        this.message = sessions.length ? "" : "No Codex sessions found";
+        this.message = "";
       } catch {
         if (request !== this.request) return;
         this.message = "Could not load Codex sessions";
@@ -116,6 +127,7 @@ export default class AgentSessionHistory extends View {
     this.at = 0;
     this.page = page;
     this.archiveChoice = null;
+    this.sessionMenu = null;
     this.actionError = "";
     if (this.rows().length) this.scroll.scroll_to_item(0);
     cx.notify();
@@ -136,7 +148,7 @@ export default class AgentSessionHistory extends View {
   }
 
   sortBy(key, cx) {
-    if (this.unarchiving) return;
+    if (this.archivePending) return;
     this.sortDirection = key === this.sortKey ? -this.sortDirection : -1;
     this.sortKey = key;
     this.sortSessions();
@@ -147,7 +159,9 @@ export default class AgentSessionHistory extends View {
     if (!this.inline) return [];
     const words = this.query ? this.query.split(/\s+/) : [];
     return this.sessions.filter(session => {
-      if (this.filter !== "all" && session.archived !== (this.filter === "archived")) return false;
+      if (this.scope === "cwd" && !session.sameCwd) return false;
+      if (this.scope === "repo" && !session.sameRepo) return false;
+      if (session.archived !== (this.filter === "archived")) return false;
       if (!words.length) return true;
       const text = `${session.title} ${session.cwd} ${session.id}`.toLowerCase();
       return words.every(word => text.includes(word));
@@ -155,10 +169,11 @@ export default class AgentSessionHistory extends View {
   }
 
   choose(session, cx) {
-    if (this.unarchiving) return;
+    if (this.archivePending) return;
     if (this.inline) {
       if (!session) return;
       this.archiveChoice = null;
+      this.sessionMenu = null;
       this.actionError = "";
       if (!session.folderAvailable) {
         this.actionError = "The original working folder is unavailable.";
@@ -182,32 +197,62 @@ export default class AgentSessionHistory extends View {
     this.openTerminal(session.title, session.cwd, argv, cx);
   }
 
-  unarchiveAndResume(session, cx) {
-    if (this.unarchiving || this.archiveChoice !== session) return;
-    this.unarchiving = true;
+  setArchived(session, archived, cx, resume = false) {
+    if (this.archivePending || session.archived === archived) return;
+    const action = this.archivePending = archived ? "archive" : "unarchive";
+    this.sessionMenu = null;
     this.actionError = "";
     cx.notify();
     cx.spawn(async cx => {
       try {
-        const result = await exec("node", [historyScript(), session.id], { timeout: 28000 });
-        if (result.code !== 0 || JSON.parse(result.stdout).unarchived !== true) {
-          throw new Error("Could not unarchive the session");
+        const result = await exec("node", [historyScript(), action, session.id], { timeout: 28000 });
+        if (result.code !== 0 || JSON.parse(result.stdout).archived !== archived) {
+          throw new Error("Could not update archive status");
         }
-        session.archived = false;
-        this.resetSelection(cx);
-        this.resumeCodex(session, cx);
+        session.archived = archived;
+        if (archived || this.undoSession === session) this.undoSession = archived ? session : null;
+        const lastPage = Math.max(0, Math.ceil(this.rows().length / pageSize) - 1);
+        this.resetSelection(cx, Math.min(this.page, lastPage));
+        if (resume) this.resumeCodex(session, cx);
       } catch {
-        this.actionError = "Could not unarchive the session.";
+        this.actionError = archived
+          ? "Could not archive this session. If it’s open in Codex, close it and try again."
+          : "Could not unarchive this session.";
       } finally {
-        this.unarchiving = false;
+        this.archivePending = null;
         cx.notify();
       }
     });
   }
 
+  archiveMenu(session, t) {
+    const id = `history-actions-${session.id}`;
+    const label = session.archived ? "Unarchive" : "Archive";
+    const actions = div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(5)
+      .text_color(t.muted).accessibility_label("Session actions").tooltip("Session actions")
+      .cursor_pointer().hover(style => style.bg(t.hover))
+      .on_click((_event, cx) => {
+        if (this.archivePending) return;
+        this.archiveChoice = null;
+        this.actionError = "";
+        this.sessionMenu = this.sessionMenu === session ? null : session;
+        cx.notify();
+      }).child("⋯");
+    return Popup.new(`${id}-popup`, actions).flex_none().anchor("bottom_right")
+      .when(this.sessionMenu === session, el => el.content(v_flex().id(`${id}-menu`).w(132).p(5)
+        .rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_md()
+        .on_mouse_down_out((_event, cx) => {
+          this.sessionMenu = null;
+          cx.notify();
+        })
+        .child(div().id(`${id}-archive`).px(8).py(6).rounded(5).text_size(12).text_color(t.foreground)
+          .cursor_pointer().hover(style => style.bg(t.hover))
+          .on_click((_event, cx) => this.setArchived(session, !session.archived, cx)).child(label))));
+  }
+
   openTerminal(name, folder, argv, cx) {
     try {
-      run("tab.new", { space: this.target.space, folder, name, argv });
+      run("tab.new", { ...(this.target.space ? { space: this.target.space } : {}), folder, name, argv });
       closeOverlay(this.target.overlay);
     } catch (error) {
       this.actionError = String(error);
@@ -232,29 +277,43 @@ export default class AgentSessionHistory extends View {
     };
     const label = this.agent ? `${this.agent.name} sessions` : "Session history";
     const archiveChoice = this.archiveChoice;
-    const viewport = Math.min(pageRows.length, archiveChoice || this.actionError ? visibleRows - 1 : visibleRows) * rowHeight;
+    const undoSession = this.undoSession;
+    const archivePending = this.archivePending;
+    const feedback = archivePending ? (archivePending === "archive" ? "Archiving…" : "Unarchiving…")
+      : this.actionError || archiveChoice?.title || (undoSession ? `Archived · ${undoSession.title}` : "");
+    const viewport = Math.min(pageRows.length, feedback ? visibleRows - 1 : visibleRows) * rowHeight;
+    const filterButton = (id, text, selected, onSelect) => div().id(id).px(7).py(3).rounded(5)
+      .text_size(11.5).cursor_pointer().text_color(t.muted)
+      .when(selected, el => el.bg(t.selected).text_color(t.foreground))
+      .hover(el => el.bg(t.hover)).on_click((_event, cx) => {
+        if (this.archivePending) return;
+        onSelect();
+        this.resetSelection(cx);
+      }).child(text);
     const pageButton = (text, label, delta) => div().id(`history-page-${delta}`).px(6).py(3).rounded(5)
       .text_size(12).text_color(t.muted).tooltip(label)
       .when(this.page + delta >= 0 && this.page + delta < pageCount, el => el
         .cursor_pointer().text_color(t.foreground).hover(el => el.bg(t.hover))
         .on_click((_event, cx) => {
-          if (!this.unarchiving) this.resetSelection(cx, this.page + delta);
+          if (!this.archivePending) this.resetSelection(cx, this.page + delta);
         })).child(text);
     return v_flex().id("session-history").track_focus(this.handle).w_full().max_h(478).p(18).gap(8).bg(t.popover)
       .on_key_down((event, cx) => {
-        if (event.key === "escape" && (this.pasteOpen || this.archiveChoice)) {
+        if (event.key === "escape" && (this.pasteOpen || this.sessionMenu || this.archiveChoice)) {
           this.pasteOpen = false;
-          if (!this.unarchiving) this.archiveChoice = null;
+          this.sessionMenu = null;
+          if (!this.archivePending) this.archiveChoice = null;
           cx.notify();
-        } else if (event.key === "escape") closeOverlay(this.target.overlay);
-        else if (event.key === "enter" && !this.inline) this.choose(undefined, cx);
+        } else if (event.key === "escape") {
+          if (!this.archivePending) closeOverlay(this.target.overlay);
+        } else if (event.key === "enter" && !this.inline) this.choose(undefined, cx);
         else {
           const offset = { up: -1, down: 1, pageup: -visibleRows, pagedown: visibleRows }[event.key];
           if (!offset || !rows.length) return;
           const index = Math.max(0, Math.min(rows.length - 1, start + this.at + offset));
           const page = Math.floor(index / pageSize);
           if (page !== this.page) {
-            if (this.unarchiving) return;
+            if (this.archivePending) return;
             this.resetSelection(cx, page);
           }
           this.at = index % pageSize;
@@ -271,51 +330,53 @@ export default class AgentSessionHistory extends View {
             .when(agent.key === this.agent?.key, el => el.bg(t.selected))
             .hover(el => el.bg(t.hover)).on_click((_event, cx) => this.selectAgent(agent, cx)).child(agent.name)))
           .child(div().id("history-close").px(6).py(4).rounded(5).text_size(11).text_color(t.dim)
-            .cursor_pointer().hover(el => el.bg(t.hover)).on_click(() => closeOverlay(this.target.overlay)).child("Esc"))))
+            .cursor_pointer().hover(el => el.bg(t.hover))
+            .on_click(() => { if (!this.archivePending) closeOverlay(this.target.overlay); }).child("Esc"))))
       .when(this.inline, el => el.child(withInputPaste("history-search", this, this.input,
         h_flex().h(36).w_full().flex_none().px(10).gap(10).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
           .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none().text_color(t.muted))
           .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(13).text_color(t.foreground)), t, "top_left")))
       .when(Boolean(this.message), el => el.child(div().px(10).py(6).text_size(12).text_color(t.dim).child(this.message)))
       .when(this.inline && !this.message, el => el.child(h_flex().items_center().gap(5).flex_none().px(4)
-        .children(filters.map(([key, text]) => div().id(`history-filter-${key}`).px(7).py(3).rounded(5)
-          .text_size(11.5).cursor_pointer().text_color(t.muted)
-          .when(this.filter === key, el => el.bg(t.selected).text_color(t.foreground))
-          .hover(el => el.bg(t.hover)).on_click((_event, cx) => {
-            if (this.unarchiving) return;
-            this.filter = key;
-            this.resetSelection(cx);
-          }).child(text)))
+        .children(this.scopes.map(([key, text, tip]) => filterButton(`history-scope-${key}`, text,
+          this.scope === key, () => { this.scope = key; }).tooltip(tip)))
+        .child(h_flex().gap(5).ml(4).pl(8).border_l_1().border_color(t.border)
+          .children(filters.map(([key, text]) => filterButton(`history-filter-${key}`, text,
+            this.filter === key, () => { this.filter = key; }))))
         .child(div().flex_1())
         .child(div().text_size(11.5).text_color(t.dim).child(`${rows.length} ${rows.length === 1 ? "session" : "sessions"}`))
         .when(pageCount > 1, el => el.child(pageButton("‹", "Previous page", -1))
           .child(div().text_size(11.5).text_color(t.muted).child(`${this.page + 1} / ${pageCount}`))
           .child(pageButton("›", "Next page", 1)))))
       .when(this.inline && !rows.length && !this.message, el => el.child(div().px(10).py(6).text_size(12)
-        .text_color(t.dim).child(this.query ? "No matching sessions" : "No sessions in this view")))
+        .text_color(t.dim).child(!this.sessions.length ? "No Codex sessions found"
+          : this.query ? "No matching sessions" : "No sessions in this view")))
       .when(this.inline && rows.length > 0, el => el
         .child(h_flex().flex_none().px(10).gap(10).items_center()
           .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.dim).child("Session"))
-          .child(heading("createdAt", "Started")).child(heading("updatedAt", "Last updated")))
+          .child(heading("createdAt", "Started")).child(heading("updatedAt", "Last updated"))
+          .child(div().w(26).flex_none()))
         .child(v_flex().id("history-results").w_full().h(viewport).flex_none()
           .overflow_y_scrollbar().track_scroll(this.scroll)
           .children(pageRows.map((session, index) => h_flex().id(`history-session-${session.id}`).h(rowHeight).flex_none()
-            .px(10).gap(10).items_center().rounded(7).cursor_pointer()
+            .px(10).gap(10).items_center().rounded(7)
             .when(this.at === index, el => el.bg(t.selected)).hover(el => el.bg(t.hover))
-            .tooltip(`${session.title}\n${session.cwd}\n${session.id}`)
-            .on_click((_event, cx) => this.choose(session, cx))
-            .child(v_flex().flex_1().min_w(0).gap(2)
-              .child(div().truncate().text_size(13).text_color(t.foreground).child(session.title))
-              .child(div().truncate().text_size(11).text_color(t.dim).child(
-                `${session.archived ? "Archived · " : ""}${session.folderAvailable ? "" : "Folder unavailable · "}${session.cwd ?? ""}`)))
-            .child(position(localTime(session.createdAt))).child(position(localTime(session.updatedAt), t.muted))))))
-      .when(Boolean(this.actionError || archiveChoice), el => el.child(h_flex().flex_none().h(30).items_center().gap(8).px(6)
+            .child(h_flex().id(`history-open-${session.id}`).flex_1().min_w(0).h_full().items_center().gap(10).cursor_pointer()
+              .tooltip(`${session.title}\n${session.cwd}\n${session.id}`)
+              .on_click((_event, cx) => this.choose(session, cx))
+              .child(v_flex().flex_1().min_w(0).gap(2)
+                .child(div().truncate().text_size(13).text_color(t.foreground).child(session.title))
+                .child(div().truncate().text_size(11).text_color(t.dim).child(
+                  `${session.archived ? "Archived · " : ""}${session.folderAvailable ? "" : "Folder unavailable · "}${session.cwd ?? ""}`)))
+              .child(position(localTime(session.createdAt))).child(position(localTime(session.updatedAt), t.muted)))
+            .child(this.archiveMenu(session, t))))))
+      .when(Boolean(feedback), el => el.child(h_flex().flex_none().h(30).items_center().gap(8).px(6)
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(this.actionError ? t.ansi1 : t.dim)
-          .child(this.actionError || archiveChoice?.title || ""))
-        .when(Boolean(archiveChoice), el => el.child(div().id("history-unarchive").px(8).py(5).rounded(5)
-          .bg(t.selected).text_size(12).text_color(t.foreground).cursor_pointer().hover(el => el.bg(t.hover))
-          .on_click((_event, cx) => this.unarchiveAndResume(archiveChoice, cx))
-          .child(this.unarchiving ? "Unarchiving…" : "Unarchive and resume")))))
+          .child(feedback))
+        .when(!archivePending && Boolean(archiveChoice || undoSession), el => el.child(div().id("history-unarchive").px(8).py(5).rounded(5)
+          .bg(t.selected).text_size(12).text_color(t.foreground).cursor_pointer().hover(style => style.bg(t.hover))
+          .on_click((_event, cx) => this.setArchived(archiveChoice ?? undoSession, false, cx, Boolean(archiveChoice)))
+          .child(archiveChoice ? "Unarchive and resume" : "Undo")))))
       .when(!this.inline && Boolean(this.agent), el => el.child(div().id("history-native-resume").px(10).py(8)
         .rounded(7).bg(t.selected).text_size(13).text_color(t.foreground).cursor_pointer()
         .hover(el => el.bg(t.hover)).on_click((_event, cx) => this.choose(undefined, cx))
