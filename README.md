@@ -35,7 +35,7 @@ Herdr Core 重建终端后，上次仍打开且已识别会话 ID 的 Agent 会�
 
 Windows 上的会话列表和归档使用 PowerShell 7、Node.js 及本机 Agent CLI。Codex 通过 Windows 进程和现有会话锁识别已保存的对话，包括安装前已打开且仍在运行的对话。运行 `.\Install.ps1 -EnableRecovery` 可为 Herdr 菜单新建的 Claude Code 会话记录 ID，并清理早期版本安装过的 Herdr 钩子和 PowerShell profile 条目。会话列表使用 Herdr 自己的本地记账文件，CLI 启动无需安装钩子。
 
-本机 Codex 处于 **Idle** 或 **Done** 时，右击顶部标签名称或打开 Agents 会话行的 **⋯** 菜单，选择 **Close and archive**。标签菜单适用于只有一个终端的标签。分屏时可从 Agents 关闭对应窗格。选择后立即定位已保存的会话 ID，定位失败时保留原终端并提示。定位成功后按普通 **Close** 流程关闭，App 确认对应窗格已移除后按该 ID 归档。关闭后归档失败，可在同一窗口点 **Retry archive**。归档记录出现在 **Session History → Archived**。
+本机 Codex 处于 **Idle** 或 **Done** 时，可点击 Agents 卡片右下角的归档图标 **Close and archive**。只有一个终端的标签也可从顶部标签的右键菜单执行此操作。分屏时可从 Agents 关闭对应窗格。选择后立即定位已保存的会话 ID，定位失败时保留原终端并提示。定位成功后按普通 **Close** 流程关闭，App 确认对应窗格已移除后按该 ID 归档。关闭后归档失败，可在同一窗口点 **Retry archive**。归档记录出现在 **Session History → Archived**。
 
 Session history 从目标机读取历史。仓库只收录源码、配置模板和演示截图。详见 [RECIPE.md](RECIPE.md) 中的运行行为和依赖。
 
