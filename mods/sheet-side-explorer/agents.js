@@ -99,7 +99,7 @@ export class AgentList {
 
   entries() {
     const live = agents();
-    return [...live, ...this.recovery.entries(live)];
+    return [...live, ...this.recovery.entries()];
   }
 
   restorePins(all) {

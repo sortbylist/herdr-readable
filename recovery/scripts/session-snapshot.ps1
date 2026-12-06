@@ -1,4 +1,8 @@
-param([string] $Previous)
+param(
+    [string] $Previous,
+    [ValidatePattern('^t[0-9a-z]+$')] [string] $CheckShell,
+    [ValidatePattern('^\d+:\d+:\d+$')] [string] $Identity
+)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -9,6 +13,34 @@ function Get-CoreJson {
     $value = & hc.exe --json @args
     if ($LASTEXITCODE -ne 0) { throw "Herdr Core request failed" }
     $value | ConvertFrom-Json
+}
+
+function Get-TerminalIdentity($Terminal) {
+    $shell = Get-Process -Id $Terminal.pid -ErrorAction SilentlyContinue
+    if ($shell) { "$($Terminal.created_ms):$($Terminal.pid):$($shell.StartTime.ToUniversalTime().Ticks)" }
+}
+
+if ($CheckShell) {
+    $terminal = Get-CoreJson get $CheckShell
+    $result = 'used'
+    if ($terminal.state -eq 'live' -and !$terminal.status -and !$terminal.reported -and $terminal.keep -and
+        (Get-TerminalIdentity $terminal) -eq $Identity) {
+        if (!$terminal.foreground) {
+            $result = 'waiting'
+        } elseif ($terminal.foreground.pid -eq $terminal.pid -and $terminal.foreground.name -match '^(pwsh|powershell)(\.exe)?$' -and
+            !(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($terminal.pid)")) {
+            $screen = Get-CoreJson read $CheckShell --lines 12
+            $marker = '(?m)^-- the program above ended; this is a new shell --[ \t]*\r?$'
+            $parts = $screen.text -split $marker, 2
+            if ($screen.complete) {
+                $inputText = $parts[-1].Trim()
+                if (!$inputText) { $result = 'waiting' }
+                elseif ($inputText -ieq "PS $($terminal.foreground.cwd)>") { $result = 'empty' }
+            }
+        }
+    }
+    @{ shell = $result } | ConvertTo-Json -Compress
+    return
 }
 
 function Get-ClaudeSessionFile($Checkpoint) {
@@ -26,6 +58,7 @@ $status = Get-CoreJson server status
 $listing = Get-CoreJson ls
 $runtime = (Get-Process -Id $status.pid).StartTime.ToUniversalTime().Ticks.ToString()
 $previousAddresses = @($Previous -split ',')
+$liveAddresses = @($listing.terminals | Where-Object { $_.state -eq 'live' } | ForEach-Object address)
 $terminals = @{}
 $records = @()
 $parents = $null
@@ -35,9 +68,8 @@ foreach ($item in $listing.terminals) {
         (!$item.status -and $item.address -notin $previousAddresses)) { continue }
     $terminal = Get-CoreJson get $item.address
     if ($terminal.state -ne 'live' -or !$terminal.labels.'herdr.space' -or !$terminal.labels.'herdr.tab') { continue }
-    $shell = Get-Process -Id $terminal.pid -ErrorAction SilentlyContinue
-    if (!$shell) { continue }
-    $identity = "$($terminal.created_ms):$($terminal.pid):$($shell.StartTime.ToUniversalTime().Ticks)"
+    $identity = Get-TerminalIdentity $terminal
+    if (!$identity) { continue }
     $terminals[$item.address] = @{
         shell = $terminal.pid; identity = $identity; app = $terminal.status.app
         space = $terminal.labels.'herdr.space'; tab = $terminal.labels.'herdr.tab'
@@ -73,4 +105,5 @@ foreach ($item in $listing.terminals) {
     }
 }
 if ((Get-CoreJson server status).pid -ne $status.pid) { throw 'Herdr Core restarted during session discovery' }
-@{ core = $status.core.id; runtime = $runtime; terminals = $terminals; records = $records } | ConvertTo-Json -Depth 5 -Compress
+@{ core = $status.core.id; runtime = $runtime; live = $liveAddresses; terminals = $terminals; records = $records } |
+    ConvertTo-Json -Depth 5 -Compress
