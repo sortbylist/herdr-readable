@@ -1,5 +1,5 @@
 import { div, image, svg } from "gpui-kit";
-import { Button, h_flex } from "gpui-base";
+import { Button, h_flex, v_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
 import { canArchive, startArchive } from "./agent-archive.js";
 import { AgentRecovery, titleFor } from "./agent-recovery.js";
@@ -13,14 +13,14 @@ export const groupedBySpace = () => shared("agents.sort") === "grouped";
 // Keep the same title rules as the shipped Agents list.
 const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
 
-function labelsFor(list) {
+function labelsFor(list, allPanes, allSpaces) {
   const leads = new Map();
-  for (const pane of panes()) {
+  for (const pane of allPanes) {
     if (!pane.terminal) continue;
     const lead = leads.get(pane.tab);
     if (!lead || (!lead.program?.agent && (pane.program?.agent || (!lead.focused && pane.focused)))) leads.set(pane.tab, pane);
   }
-  const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
+  const tabs = new Map(allSpaces.flatMap(s => s.tabs).map(tab => [tab.id, tab]));
   const counts = new Map();
   for (const a of list) counts.set(a.tab, (counts.get(a.tab) ?? 0) + 1);
   const labels = new Map();
@@ -30,11 +30,13 @@ function labelsFor(list) {
     const many = counts.get(a.tab) > 1;
     const lead = many ? a : leads.get(a.tab);
     const program = lead?.program?.name;
-    const live = clean(lead?.title);
+    const suffix = ` | ${a.space_name}`;
+    const withoutSpace = title => a.space_name && title.endsWith(suffix) ? title.slice(0, -suffix.length).trimEnd() : title;
+    const live = withoutSpace(clean(lead?.title));
     const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
     const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
-    const label = a.resume ? (tab?.named && !many ? tab.name : titleFor(a))
-      : tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : a.title || a.program?.name || "";
+    const label = a.resume ? (a.resumeName && !many ? a.resumeName : withoutSpace(titleFor(a)))
+      : tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : withoutSpace(a.title || a.program?.name || "");
     const detail = /^\d+$/.test(label) ? null : label;
     const key = JSON.stringify([a.space_name, detail]);
     seen.set(key, (seen.get(key) ?? 0) + 1);
@@ -54,8 +56,11 @@ function age(ms) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-function appIcon(program, size, t) {
-  if (!program?.icon) return null;
+function appIcon(program, size, t, savedAgent) {
+  if (!program?.icon) {
+    if (savedAgent === "codex" || savedAgent === "claude") return image(`icons/${savedAgent}.svg`).size(size).flex_none();
+    return svg("icons/agent.svg").size(size).flex_none().text_color(t.muted);
+  }
   return program.tint
     ? svg(program.icon).size(size).flex_none().text_color(t.foreground)
     : image(program.icon).size(size).flex_none();
@@ -230,42 +235,26 @@ export class AgentList {
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
-  row(t, a, { label, detail }, members, now, byPriority, folded, forced) {
+  row(t, a, { label, detail }, branch, members, now, folded, forced) {
     const toggle = (_e, cx) => {
       cx.stop_propagation();
       saveHelperChoices({ ...helperChoices(), [a.address]: !folded });
       cx.notify();
     };
     const duration = age(now - (this.changed[a.address]?.at ?? a.since ?? now));
-    const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
-    const pic = appIcon(a.program, 15, t);
-    const full = byPriority || a.pinned;
-    const title = full ? a.space_name || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
+    const machine = !a.resume && a.address.includes("/") ? a.address.split("/")[0] : null;
+    const title = detail ?? a.program?.name ?? label;
+    const resuming = a.resume && this.recovery.opening.has(a.resume.key);
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
-    return h_flex().id(`agent-${a.address}`).h(30).px(8).gap(7).rounded(7).flex_none().items_center()
-      .when(a.focused, el => el.bg(t.selected))
-      .hover(s => s.bg(t.hover)).cursor_pointer()
-      .tooltip([a.resume && "Click to resume", a.space_name, detail, machine].filter(Boolean).join(" · "))
-      .on_hover((over, cx) => {
-        if (over) this.hovered = a.address;
-        else if (this.hovered === a.address) this.hovered = null;
-        cx.notify();
-      })
-      .on_click((_e, cx) => this.select(a, cx))
-      .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
-        .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
-      .child(h_flex().flex_1().min_w(0).items_center().gap(5)
-        .child(div().min_w(0).max_w(full && detail ? 112 : 200).truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title))
-        .when(full && Boolean(detail), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${detail}`))))
-      .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
+    const tools = h_flex().h(19).gap(4).flex_none().items_center()
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
         .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
-        .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
+        .when(!forced, btn => btn.h(17).px(3).rounded(4).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
         .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
         .when(folded, btn => btn.child(String(members.length)))))
-      .when(!a.resume && this.hovered === a.address, el => el.child(
+      .when(!a.resume && (a.pinned || this.hovered === a.address), el => el.child(
         div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip(a.pinned ? "Unpin" : "Pin to the top")
@@ -284,10 +273,30 @@ export class AgentList {
           .on_click((_e, cx) => {
             cx.stop_propagation();
             startArchive(a);
-          }).child(svg("mods/workspace-chrome/archive.svg").size(14))))
-      .when(a.resume || this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim)
-        .child(a.resume ? (this.recovery.opening.has(a.resume.key) ? "Opening…" : "Resume") : duration)))
-      .child(mark(t, a.viewedDone ? null : a.status, byPriority && !a.pinned, Boolean(a.resume)));
+          }).child(svg("mods/workspace-chrome/archive.svg").size(14))));
+    return v_flex().id(`agent-${a.address}`).mb(3).px(8).py(6).gap(3).rounded(7).flex_none().min_w(0)
+      .bg(a.focused ? t.selected : t.raised)
+      .hover(s => s.bg(t.hover)).cursor_pointer()
+      .tooltip([a.resume && "Click to resume", a.space_name, title, branch, machine].filter(Boolean).join(" · "))
+      .on_hover((over, cx) => {
+        if (over) this.hovered = a.address;
+        else if (this.hovered === a.address) this.hovered = null;
+        cx.notify();
+      })
+      .on_click((_e, cx) => this.select(a, cx))
+      .child(h_flex().h(18).gap(5).items_center()
+        .child(div().id(`agent-icon-${a.address}`).flex_none().child(appIcon(a.program, 16, t, a.resume?.agent))
+          .when(members.length > 0 && !forced, icon => icon.on_click(toggle)))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(a.space_name))
+        .child(div().flex_none().text_size(11).text_color(t.dim)
+          .child(a.resume ? (resuming ? "Opening…" : "Resume") : duration))
+        .child(mark(t, a.viewedDone ? null : a.status, true, Boolean(a.resume))))
+      .child(div().min_w(0).max_h(36).overflow_hidden().whitespace_normal().line_height("18px")
+        .font_medium().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title))
+      .child(h_flex().h(19).gap(5).items_center().text_size(11).text_color(t.dim)
+        .when(Boolean(branch), el => el.child(svg("mods/workspace-chrome/branch.svg").size(12).flex_none()))
+        .child(div().flex_1().min_w(0).truncate().child([branch, machine].filter(Boolean).join(" · ")))
+        .child(tools));
   }
 
   select(agent, cx) {
@@ -303,7 +312,7 @@ export class AgentList {
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
-      .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
+      .child(div().mr(8).child(pic))
       .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
       .child(mark(t, viewedDone ? null : status, byPriority));
   }
@@ -360,13 +369,16 @@ export class AgentList {
     const ordered = [...pinned, ...rest];
     setAgentOrder(ordered.filter(({ agent }) => !agent.resume).map(({ agent }) => agent.address));
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
-    if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
+    if (rail) return ordered.map(({ agent: a }) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
       .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .tooltip(`${a.resume ? "Click to resume · " : ""}${a.space_name} · ${a.tab_name}`).on_click((_e, cx) => this.select(a, cx))
-      .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
+      .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t, a.resume?.agent)))
       .child(mark(t, a.viewedDone ? null : a.status, true, Boolean(a.resume)))));
 
-    const titles = labelsFor(ordered.map(({ agent }) => agent));
+    const allPanes = panes(), allSpaces = spaces();
+    const titles = labelsFor(ordered.map(({ agent }) => agent), allPanes, allSpaces);
+    const branches = new Map(allPanes.map(pane => [pane.pane, pane.branch]));
+    const savedBranches = new Map(allSpaces.map(space => [space.id, { folder: space.folder, branch: space.branch }]));
     const shown = focused()?.agent;
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
     for (const item of rest) {
@@ -403,17 +415,9 @@ export class AgentList {
         const forced = kids.some(k => k.status === "blocked");
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
         const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
-        return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced),
-          ...(this.archiveMenu === a.address && canArchive(a) ? [
-            h_flex().id(`agent-archive-${a.address}`).h(26).ml(24).mr(8).px(6).rounded(5).flex_none().items_center()
-              .text_color(t.foreground).text_size(11.5).hover(style => style.bg(t.hover)).cursor_pointer()
-              .child("Close and archive")
-              .on_click((_e, cx) => {
-                this.archiveMenu = null;
-                startArchive(a);
-                cx.notify();
-              }),
-          ] : []),
+        const saved = a.resume && savedBranches.get(a.space);
+        const branch = branches.get(a.pane) ?? (saved?.folder === a.resume?.folder ? saved?.branch : null);
+        return [this.row(t, a, titles.get(a.address), branch, kids, now, folded, forced),
           ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, byPriority)))];
       }) : [])];
     });

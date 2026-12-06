@@ -1,6 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings } from "herdr";
+import { spaces, panes, checking, run, openOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
+import { ActionOverlay, actionControl } from "./actions.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -50,7 +51,12 @@ function savedPanels() {
 }
 
 export default class Tabs extends View {
-  init() {
+  init(_props, cx) {
+    const options = props();
+    if (options?.actionScreen) {
+      this.actionOverlay = new ActionOverlay(options, cx);
+      return;
+    }
     this.pressed = null;
     this.hoveredTab = null;
     this.scroll = ScrollHandle.new();
@@ -152,6 +158,7 @@ export default class Tabs extends View {
 
   render(cx) {
     const t = theme();
+    if (this.actionOverlay) return this.actionOverlay.render(t);
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
@@ -183,12 +190,15 @@ export default class Tabs extends View {
     const right = compact ? 4 : 12;
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
+    const showActions = Boolean(space && selected) && tabRoom >= 120;
+    const compactActions = tabRoom < 330;
+    const contentRoom = tabRoom - (showActions ? (compactActions ? 60 : 145) : 0);
     // Keep room for the active tab before giving any of it to the panels.
     const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);
     const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;
-    const panelLabels = tabRoom >= 110 + panelWidths;
-    const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
-    const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
+    const panelLabels = contentRoom >= 110 + panelWidths;
+    const panelIcons = panelLabels || contentRoom >= 110 + iconWidths;
+    const tabWidth = contentRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
     const narrowTab = tabWidth < 145;
 
     const stop = (_e, cx) => cx.stop_propagation();
@@ -279,6 +289,7 @@ export default class Tabs extends View {
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
+        .when(showActions, el => el.child(actionControl(this, t, space, selected, compactActions)))
         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
         .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()

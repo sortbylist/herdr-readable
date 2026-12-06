@@ -1,0 +1,224 @@
+import { div, svg } from "gpui-kit";
+import { Button, h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
+import { closeOverlay, focused, home, notify, openOverlay, panes, run, settings, shared, setShared, spaces, window } from "herdr";
+
+const MOD = "sheet-tabs-readable";
+const STORE = "t3-actions.actions";
+const ICONS = new Map([["play", null], ["test", "circle-check"], ["lint", "file-text"], ["configure", "settings"], ["build", "layers"], ["debug", "search"]]);
+const PLACES = [["tab", "Tab"], ["right", "Right"], ["down", "Down"]];
+const FIELDS = [
+  ["name", "Name", "Dev"],
+  ["command", "Command", "npm run dev"],
+  ["cwd", "Folder (optional)", "Focused terminal’s folder"],
+];
+const ROW_HEIGHT = 30;
+const MENU_HEIGHT = 300;
+const MENU_WIDTH = 250;
+const stopPress = (_event, cx) => cx.stop_propagation();
+const chromeIcon = name => svg(`mods/workspace-chrome/${name}.svg`).size(14).flex_none();
+const glyph = name => ICONS.get(name) ? chromeIcon(ICONS.get(name)) : svg(`mods/${MOD}/action-play.svg`).size(14).flex_none();
+
+function actionState() {
+  const saved = shared(STORE);
+  return Array.isArray(saved?.list) ? saved : { list: [] };
+}
+
+function openActions(actionScreen, options = {}, bounds) {
+  const menu = actionScreen === "menu";
+  const zoom = Number(settings().zoom) || 1;
+  openOverlay({ mod: MOD, kind: menu ? "popup" : "dialog", width: menu ? MENU_WIDTH : 465,
+    ...(bounds ? { at: { x: bounds.x + bounds.width - MENU_WIDTH * zoom, y: bounds.y + bounds.height + 4 * zoom } } : {}),
+    ...(menu ? { height: Math.min(MENU_HEIGHT, actionState().list.length * ROW_HEIGHT) + 40 } : {}),
+    props: { actionScreen, ...options } });
+}
+
+function runAction(action, source) {
+  const focus = focused();
+  const space = spaces().find(candidate => candidate.active);
+  const tab = space?.tabs.find(candidate => candidate.active);
+  if (!space || space.id !== source.space || tab?.id !== source.tab) {
+    notify({ level: "warning", title: "The active tab changed", body: "Open Actions from the tab where you want to run the command." });
+    return;
+  }
+  const currentFolder = (focus?.tab === tab.id && focus.cwd) ||
+    panes().find(pane => pane.tab === tab.id && pane.cwd)?.cwd || space.folder;
+  const nativeWindows = !space.machine && window()?.platform === "windows" && !settings().wsl;
+  const override = action.cwd;
+  let folder = currentFolder;
+  if (override) {
+    if (!space.machine && !settings().wsl && /^~(?:[/\\]|$)/.test(override)) folder = home() + override.slice(1);
+    else if (currentFolder && !/^(?:[/\\]|[A-Za-z]:[/\\]|~(?:\/|$))/.test(override)) folder = `${currentFolder.replace(/[/\\]+$/, "")}/${override}`;
+    else folder = override;
+  }
+  const argv = nativeWindows
+    ? ["powershell.exe", "-NoLogo", "-NoProfile", "-Command", action.command]
+    : ["sh", "-c", action.command];
+  run("terminal.open", { argv, name: action.name, place: action.place ?? "tab", ...(folder ? { folder } : {}) });
+  setShared(STORE, { ...actionState(), last: action.id });
+}
+
+function button(t, id, label, click, press = stopPress) {
+  return Button.new(id).flex_none().flex().h(28).px(8).gap(5).items_center().justify_center().rounded(6)
+    .text_color(t.muted).hover(style => style.bg(t.hover).text_color(t.foreground)).focus(style => style.bg(t.selected))
+    .cursor_pointer().tab_stop(true).accessibility_label(label).on_mouse_down("left", press).on_click(click);
+}
+
+export function actionControl(view, t, space, tab, compact) {
+  const { list, last } = actionState();
+  const action = list.find(item => item.id === last) ?? list[0];
+  const source = { space: space.id, tab };
+  const primary = button(t, "action-primary", action ? `Run ${action.name}` : "Add action",
+    () => action ? runAction(action, source) : openActions("edit"))
+    .when(compact, el => el.w(28).px(0))
+    .child(action ? glyph(action.icon) : chromeIcon("plus"))
+    .when(!compact, el => el.child(div().max_w(80).min_w(0).truncate().child(action?.name ?? "Add action")))
+    .tooltip(action ? `Run ${action.name}` : "Add action");
+  return h_flex().mr(6).flex_none().items_center().rounded(7).border(1).border_color(t.input).text_size(12)
+    .child(primary)
+    .when(Boolean(action), el => el.child(div().w(1).h(15).bg(t.input))
+      .child(button(t, "actions-menu-open", "Actions", () => {
+        const bounds = view.actionMenuBounds;
+        view.actionMenuBounds = null;
+        openActions("menu", { source }, bounds);
+      }, (event, cx) => {
+        cx.stop_propagation();
+        view.actionMenuBounds = event.bounds;
+      }).w(23).px(0).tooltip("Actions").child(chromeIcon("chevron-down"))));
+}
+
+export class ActionOverlay {
+  constructor(options, cx) {
+    this.options = options;
+    this.action = actionState().list.find(item => item.id === options.id);
+    if (options.actionScreen === "edit") {
+      this.icon = this.action?.icon ?? "play";
+      this.place = this.action?.place ?? "tab";
+      this.inputs = FIELDS.map(([key, label, placeholder]) => {
+        const input = InputState.new({ placeholder, value: this.action?.[key] ?? "" });
+        input.on("change", (_event, cx) => cx.notify());
+        input.on("submit", () => this.save());
+        return { key, label, input };
+      });
+      this.inputs[0].input.focus();
+    } else {
+      this.keys = cx.focus_handle();
+      this.keys.focus();
+      this.scroll = ScrollHandle.new();
+      this.selected = -1;
+    }
+  }
+
+  close() {
+    closeOverlay(this.options.overlay);
+  }
+
+  save() {
+    const { name, command, cwd } = Object.fromEntries(this.inputs.map(({ key, input }) => [key, input.value().trim()]));
+    if (!name || !command) return;
+    const state = actionState();
+    const id = this.action?.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const action = { id, name, command, icon: this.icon, place: this.place, ...(cwd ? { cwd } : {}) };
+    const list = this.action ? state.list.map(item => item.id === id ? action : item) : [...state.list, action];
+    setShared(STORE, { ...state, list });
+    this.close();
+  }
+
+  edit(action) {
+    this.close();
+    openActions("edit", { id: action?.id });
+  }
+
+  menu(t) {
+    const { list } = actionState();
+    const pick = action => {
+      this.close();
+      runAction(action, this.options.source);
+    };
+    const item = (id, label, icon, click) => h_flex().id(id).h(ROW_HEIGHT).px(7).gap(7).items_center().flex_none().rounded(5)
+      .cursor_pointer().role("button").accessibility_label(label).hover(style => style.bg(t.hover)).on_click(click)
+      .child(icon.text_color(t.dim)).child(div().flex_1().min_w(0).truncate().child(label));
+    return v_flex().id("actions-menu").p(4).bg(t.popover).text_color(t.foreground).text_size(13).track_focus(this.keys)
+      .on_key_down((event, cx) => {
+        if (event.key === "escape") this.close();
+        else if (event.key === "enter" && this.selected >= 0) {
+          const action = list[this.selected];
+          if (!action) this.edit();
+          else if (event.modifiers?.shift) this.edit(action);
+          else pick(action);
+        } else if (event.key === "down" || event.key === "up") {
+          this.selected = event.key === "down" ? (this.selected + 1) % (list.length + 1)
+            : this.selected <= 0 ? list.length : this.selected - 1;
+          if (this.selected < list.length) this.scroll.scroll_to_item(this.selected);
+          cx.notify();
+        } else return;
+        cx.stop_propagation();
+      })
+      .when(list.length > 0, el => el.child(v_flex().id("actions-list").h(Math.min(MENU_HEIGHT, list.length * ROW_HEIGHT))
+        .overflow_y_scrollbar().track_scroll(this.scroll)
+        .children(list.map((action, index) => item(`action-${action.id}`, action.name, glyph(action.icon), () => pick(action))
+          .when(this.selected === index, row => row.bg(t.selected)).tooltip(`Run ${action.name}`)
+          .child(button(t, `edit-${action.id}`, `Edit ${action.name}`, (_event, cx) => {
+            cx.stop_propagation();
+            this.edit(action);
+          }).w(26).h(24).px(0).tooltip(`Edit ${action.name}`).child(chromeIcon("settings")))))))
+      .child(item("action-new", "Add action", chromeIcon("plus"), () => this.edit())
+        .when(this.selected === list.length, row => row.bg(t.selected)));
+  }
+
+  editor(t) {
+    const valid = this.inputs.slice(0, 2).every(({ input }) => input.value().trim());
+    const choice = (id, label, value, current, change, content) => button(t, id, label, (_event, cx) => {
+      change(value);
+      cx.notify();
+    }).tooltip(label).bg(value === current ? t.selected : t.input).child(content);
+    return v_flex().id("action-editor").w_full().min_w(0).p(18).gap(13).bg(t.popover).text_size(13).text_color(t.foreground)
+      .child(div().text_size(18).font_semibold().child(this.action ? "Edit action" : "Add action"))
+      .children(this.inputs.map(({ label, input }) => v_flex().gap(4)
+        .child(div().font_medium().child(label))
+        .child(h_flex().h(32).px(9).items_center().rounded(6).border(1).border_color(t.border).bg(t.input)
+          .child(Input.new(input).flex_1().min_w(0).h_full().text_color(t.foreground)))))
+      .child(h_flex().gap(16)
+        .child(v_flex().gap(4).child("Icon")
+          .child(h_flex().gap(3).children([...ICONS.keys()].map(icon =>
+            choice(`icon-${icon}`, `Icon: ${icon}`, icon, this.icon, value => { this.icon = value; }, glyph(icon)).w(27).px(0)))))
+        .child(v_flex().gap(4).child("Run in")
+          .child(h_flex().gap(3).children(PLACES.map(([place, label]) =>
+            choice(`place-${place}`, `Run in: ${label}`, place, this.place, value => { this.place = value; }, label))))))
+      .child(h_flex().gap(8).items_center()
+        .when(Boolean(this.action), el => el.child(button(t, "action-delete", "Delete action", () => {
+          this.close();
+          openActions("confirm", { id: this.action.id });
+        }).text_color(t.blocked).child("Delete")))
+        .child(div().flex_1())
+        .child(button(t, "action-cancel", "Cancel", () => this.close()).bg(t.input).child("Cancel"))
+        .child(button(t, "action-save", "Save", () => this.save()).disabled(!valid).bg(valid ? t.accent : t.input)
+          .text_color(valid ? t.accent_foreground : t.dim).child("Save")));
+  }
+
+  confirm(t) {
+    const remove = () => {
+      const state = actionState();
+      const id = this.options.id;
+      const list = state.list.filter(action => action.id !== id);
+      setShared(STORE, { ...state, list, last: state.last === id ? list[0]?.id ?? null : state.last ?? null });
+      this.close();
+    };
+    const cancel = () => this.edit(this.action);
+    return v_flex().w_full().p(18).gap(13).bg(t.popover).text_color(t.foreground).track_focus(this.keys)
+      .on_key_down((event, cx) => {
+        if (event.key !== "escape") return;
+        cx.stop_propagation();
+        cancel();
+      })
+      .child(div().font_semibold().text_size(16).child(`Delete ${this.action?.name ?? "action"}?`))
+      .child(h_flex().gap(8).justify_end()
+        .child(button(t, "action-delete-cancel", "Cancel", cancel).bg(t.input).child("Cancel"))
+        .child(button(t, "action-delete-confirm", "Delete", remove).bg(t.input).text_color(t.blocked).child("Delete")));
+  }
+
+  render(t) {
+    if (this.options.actionScreen === "edit") return this.editor(t);
+    if (this.options.actionScreen === "confirm") return this.confirm(t);
+    return this.menu(t);
+  }
+}
