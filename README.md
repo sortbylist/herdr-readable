@@ -33,7 +33,7 @@ Herdr 官方的 `add this layout` 和 `add this mod` 是交给 Agent 的导入�
 
 在顶栏点击 **Add action**，填写 **Name** 和 **Command**，可选图标、工作目录以及运行位置（新标签页、右侧分屏或下方分屏）。工作目录留空时跟随当前终端，终端无目录时使用 Space 的目录。相对路径从这个目录解析。原生 Windows 使用 PowerShell 执行命令，WSL 和 Unix 环境使用 `sh`。
 
-Actions 在所有 Space 间共享。点击顶栏主按钮运行上次选中的 Action，点击旁边的下拉箭头切换、添加或通过齿轮编辑现有 Action。
+每个 Space 单独保存 Actions 和上次运行项。同一个 Space 的所有标签页共用这份配置。点击顶栏主按钮运行上次使用的 Action，点击旁边的下拉箭头切换、添加或通过齿轮编辑现有 Action。
 
 ## 重启恢复
 
