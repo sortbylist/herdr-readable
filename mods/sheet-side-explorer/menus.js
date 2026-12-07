@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, home, keys, machines, openOverlay, panes, props, run, setShared, settings, shared, spaces, window } from "herdr";
-import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
+import { closeOverlay, exec, keys, machines, openOverlay, props, run, setShared, shared, spaces, window } from "herdr";
+import { coreMachines, DEFAULT_COLOR, PALETTE, markFill } from "./spaces.js";
 import { canOpenExplorer } from "./explorer-row.js";
 import { openInExplorer } from "./explorer-actions.js";
 import { startArchive, tabArchiveTarget } from "./agent-archive.js";
@@ -73,8 +73,7 @@ export class SidebarMenu {
       return;
     }
     const space = spaces().find(s => s.id === options.space);
-    const cwd = space && place(space, panes());
-    this.spaceCwd = cwd;
+    const cwd = space?.folder;
     if (!cwd) return;
     const on = space.machine;
     this.gitRoot = exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on })
@@ -117,7 +116,7 @@ export class SidebarMenu {
   spaceItems() {
     const { space: id } = this.options;
     const space = spaces().find(candidate => candidate.id === id);
-    const folder = space?.folder || (space && !settings()?.wsl ? home() : null);
+    const folder = space?.folder;
     const command = (label, icon, name) => ({ label, icon, hint: formatShortcut(keys().find(b => b.section === "global"
       && (b.action === name || b.action === `${name}:${id}`))?.keys, window()?.platform === "macos"), action: () => {
       closeOverlay(props().overlay);
@@ -127,18 +126,16 @@ export class SidebarMenu {
       closeOverlay(props().overlay);
       openOverlay({ mod: "worktree", kind: "dialog",
         ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
-        props: { space: id, action } });
+        props: { space: id, folder, action } });
     } });
     return [
       command("Rename", "square-pen", "space.rename"),
-      ...(space && (canOpenExplorer(this.spaceCwd, space.machine) || canOpenExplorer(folder, space.machine)) ? [{ label: "Open in Explorer", icon: "folder", action: cx => {
+      ...(space && canOpenExplorer(folder, space.machine) ? [{ label: "Open in Explorer", icon: "folder", action: cx => {
         if (this.openingExplorer) return;
         this.openingExplorer = true;
         const { overlay } = props();
         cx.spawn(async () => {
-          const root = await this.gitRoot;
-          const target = [root, folder, this.spaceCwd].find(path => canOpenExplorer(path, space.machine));
-          await openInExplorer(target, "folder");
+          await openInExplorer(folder, "folder");
           closeOverlay(overlay);
         });
       } }] : []),

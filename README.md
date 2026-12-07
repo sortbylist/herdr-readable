@@ -29,9 +29,13 @@ Herdr 官方的 `add this layout` 和 `add this mod` 是交给 Agent 的导入�
 
 这个布局尚未在 macOS 上实测。PowerShell 安装、更新脚本和重启恢复仅支持 Windows。
 
+## Spaces
+
+点击 **Spaces** 右侧的 `+` 选择新 Space 的起始目录。本机 Windows 和 macOS 的选择器会从当前聚焦终端的目录打开。远端 Space 可输入该机器上的绝对路径。新 Space 的名字默认取所选目录名。Spaces 侧栏、Files、Changes、Actions 和 Session History 的目录范围都使用保存的起始目录。Space 右键的 **Open in Explorer** 也直接打开该目录。
+
 ## Actions
 
-在顶栏点击 **Add action**，填写 **Name** 和 **Command**，可选图标、工作目录以及运行位置（新标签页、右侧分屏或下方分屏）。工作目录留空时跟随当前终端，终端无目录时使用 Space 的目录。相对路径从这个目录解析。原生 Windows 使用 PowerShell 执行命令，WSL 和 Unix 环境使用 `sh`。
+在顶栏点击 **Add action**，填写 **Name** 和 **Command**，可选图标、工作目录以及运行位置（新标签页、右侧分屏或下方分屏）。工作目录留空时使用 Space 的起始目录，填写相对路径时以同一目录为基准，填写绝对路径时直接使用。原生 Windows 使用 PowerShell 执行命令，WSL 和 Unix 环境使用 `sh`。
 
 每个 Space 单独保存 Actions 和上次运行项。同一个 Space 的所有标签页共用这份配置。点击顶栏主按钮运行上次使用的 Action，点击旁边的下拉箭头切换、添加或通过齿轮编辑现有 Action。
 

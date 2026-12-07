@@ -1,34 +1,19 @@
 // Workspace spaces adapted from Herdr's shipped spaces mod. Worktrees sit under their checkout,
-// grouped by machine when more than one is known. After a space's name, the repo
-// its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
+// grouped by machine when more than one is known. After a space's name, show
+// branch and ahead/behind for its starting folder where relevant. Click to
 // switch, right-click for its menu, drag to reorder.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
+import { chooseSpaceFolder, folderName } from "./new-space.js";
 
-// Where a space is now: its first terminal's live folder, else where it was made.
-// `ps`: panes(), read once by the caller (each read copies every pane).
-export function place(s, ps) {
-  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
-}
-
-function spaceLocations(sp, ps) {
-  const spaceByTab = new Map();
-  const cwdBySpace = new Map();
-  for (const s of sp) for (const tab of s.tabs ?? []) spaceByTab.set(tab.id, s.id);
-  // Pane order decides the first live folder, even for a space with multiple tabs.
-  for (const pane of ps) {
-    const id = spaceByTab.get(pane.tab);
-    if (id && pane.cwd && !cwdBySpace.has(id)) cwdBySpace.set(id, pane.cwd);
-  }
-  const locations = sp.map(s => {
-    const machine = s.machine ?? null;
-    const cwd = cwdBySpace.get(s.id) ?? s.folder;
+function spaceLocations(sp) {
+  return sp.map(space => {
+    const machine = space.machine ?? null;
+    const cwd = space.folder;
     return { machine, cwd, key: JSON.stringify([machine, cwd]) };
   });
-  return { spaceByTab, locations };
 }
 
 function folderLines(folder, width) {
@@ -159,12 +144,13 @@ export class SpaceList {
     if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now, ms)) cx.notify();
   }
 
-  // Places whose git could have changed: new ones (a new space, a cd), where a
+  // Places whose git could have changed: new spaces, where a
   // command or an agent's turn just ended (a checkout, a commit, edits), those on
   // a machine that is back, and repos in view whose fallback is due.
   due(now, sp, ps, ms) {
-    // Moved there: what it knew of that place may be old.
-    const { spaceByTab, locations } = spaceLocations(sp, ps);
+    const locations = spaceLocations(sp);
+    const spaceByTab = new Map();
+    for (const space of sp) for (const tab of space.tabs ?? []) spaceByTab.set(tab.id, space.id);
     const at = Object.fromEntries(sp.map((s, i) => [s.id, locations[i].key]));
     const placeByKey = new Map();
     for (const loc of locations) if (loc.cwd) placeByKey.set(loc.key, loc.machine);
@@ -370,13 +356,14 @@ export class SpaceList {
 
   // Spaces in order, each worktree space moved under its main checkout's.
   ordered(sp, ms) {
-    const { locations } = spaceLocations(sp, panes());
+    const locations = spaceLocations(sp);
     const now = Date.now();
     const list = sp.map((w, i) => {
       const key = locations[i].key;
       if (!this.shown.has(w.id) && (key in this.git || now - (this.born[w.id] ??= now) > 1500))
         this.shown.add(w.id);
-      return { w, i, g: this.git[key] ?? null };
+      const display = w.named || !w.folder ? w : { ...w, name: folderName(w.folder) };
+      return { w: display, i, g: this.git[key] ?? null };
     });
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
@@ -476,12 +463,12 @@ export class SpaceList {
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
+            .on_click((_e, cx) => { cx.stop_propagation(); chooseSpaceFolder(cx, m ?? ""); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-        .on_click(() => run("space.new", { machine: m ?? "" }))
+        .on_click((_e, cx) => chooseSpaceFolder(cx, m ?? ""))
         .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New space on ${m ?? "this computer"}`)
           .child(h_flex().size(18).rounded(5).border_1().border_color(t.dim).items_center().justify_center()
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))

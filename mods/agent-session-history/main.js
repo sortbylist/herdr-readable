@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, Popup, ScrollHandle } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, focused, knownAgents, openOverlay, panes, props, run, shared, spaces, theme, window } from "herdr";
+import { appHome, checking, closeOverlay, exec, knownAgents, openOverlay, props, run, shared, spaces, theme, window } from "herdr";
 import { withInputPaste } from "./input-paste.js";
 
 const mod = "agent-session-history";
@@ -60,12 +60,8 @@ export default class AgentSessionHistory extends View {
 
   openPicker() {
     const space = spaces().find(space => space.active);
-    const focus = focused();
-    const folder = space && ((focus?.space === space.id && focus.cwd)
-      || panes().find(pane => pane.cwd && space.tabs?.some(tab => tab.id === pane.tab))?.cwd
-      || space.folder);
     openOverlay({ mod, kind: "dialog", width: 680, height: 478, props: {
-      picker: true, space: space?.id ?? null, machine: space?.machine ?? null, folder: folder ?? null,
+      picker: true, space: space?.id ?? null, machine: space?.machine ?? null, folder: space?.folder ?? null,
     } });
   }
 
