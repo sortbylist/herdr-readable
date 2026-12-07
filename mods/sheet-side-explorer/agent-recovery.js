@@ -1,6 +1,7 @@
-import { agents, appHome, exec, machines, notify, panes, run, spaces, window } from "herdr";
+import { agents, appHome, exec, machines, notify, panes, run, setShared, shared, spaces, window } from "herdr";
 
 const storageKey = "agents.recoveryDisplay";
+const RECOVERY_VIEW = "herdr-readable.terminal-recovery";
 const localAddress = address => /^t[0-9a-z]+$/.test(address ?? "");
 const ready = () => machines().some(machine => !machine.name && machine.layout === "ready");
 const supported = new Map([["codex", "codex"], ["claude", "claude"], ["claude-code", "claude"]]);
@@ -54,6 +55,7 @@ export class AgentRecovery {
     this.scanning = true;
     this.nextScan = Date.now() + 8000;
     cx.spawn(async cx => {
+      let view = shared(RECOVERY_VIEW);
       try {
         const script = `${appHome()}/mods/sheet-side-explorer/session-snapshot.cjs`;
         const result = await exec("node", [script, JSON.stringify(localSpaces)], { timeout: 15000 });
@@ -77,15 +79,25 @@ export class AgentRecovery {
         }
         this.scanned = true;
         if (changed) cx.notify();
-        await this.cleanReplacementPanes(cx, script);
+        const affected = new Set(this.sessions.filter(session => session.rebuilt).map(session => session.space));
+        view = shared(RECOVERY_VIEW);
+        if (view && affected.size) setShared(RECOVERY_VIEW, { request: view.request, spaces: [...affected] });
+        await this.cleanReplacementPanes(cx, script, affected);
       } catch {} finally {
+        const current = shared(RECOVERY_VIEW);
+        if (view && current?.request === view.request && current.spaces?.length !== 0) {
+          if (shared("layout") === "herdr-readable") {
+            run("layout.show", { id: "main" });
+            run("layout.hide", { id: "terminal-recovery" });
+          }
+          setShared(RECOVERY_VIEW, { request: view.request, spaces: [] });
+        }
         this.scanning = false;
       }
     });
   }
 
-  async cleanReplacementPanes(cx, script) {
-    const affected = new Set(this.sessions.filter(session => session.rebuilt).map(session => session.space));
+  async cleanReplacementPanes(cx, script, affected) {
     const localSpaces = spaces().filter(space => !space.machine && affected.has(space.id));
     if (!ready() || !localSpaces.length) return;
     const tabs = new Set(localSpaces.flatMap(space => space.tabs.map(tab => tab.id)));
@@ -96,6 +108,7 @@ export class AgentRecovery {
     if (result.code !== 0 || !ready()) return;
     const rebuilt = new Set(JSON.parse(result.stdout));
     const targets = new Map(candidates.filter(pane => rebuilt.has(pane.terminal)).map(pane => [pane.pane, pane.terminal]));
+    const closing = new Set();
 
     for (const space of localSpaces) {
       const current = () => spaces().find(current => !current.machine && current.id === space.id);
@@ -120,10 +133,12 @@ export class AgentRecovery {
         const peers = panes().filter(pane => pane.tab === tab.id);
         const oldPanes = peers.filter(matches);
         if (!oldPanes.length) continue;
+        for (const pane of oldPanes) closing.add(pane.pane);
         if (oldPanes.length === tab.panes) run("tab.close", { id: tab.id, confirmed: true });
         else for (const pane of oldPanes) run("pane.close", { pane: pane.pane });
       }
     }
+    for (let attempt = 0; attempt < 30 && ready() && panes().some(pane => closing.has(pane.pane)); attempt++) await cx.sleep(100);
   }
 
   entries() {

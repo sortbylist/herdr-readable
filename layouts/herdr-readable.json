@@ -334,8 +334,14 @@
               "type": "row",
               "children": [
                 {
+                  "id": "terminal-recovery",
+                  "type": "row",
+                  "children": []
+                },
+                {
                   "id": "main",
                   "type": "block",
+                  "hidden": true,
                   "content": {
                     "tab": "active",
                     "pane": {

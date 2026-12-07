@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
+import { spaces, panes, machines, checking, run, openOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
 import { ActionOverlay, actionControl } from "./actions.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
@@ -8,6 +8,7 @@ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarM
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+const RECOVERY_VIEW = "herdr-readable.terminal-recovery";
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -156,15 +157,53 @@ export default class Tabs extends View {
     }
   }
 
+  syncTerminalView(space, root, sidebar, cx) {
+    const cover = findNode(root, "terminal-recovery");
+    const terminal = findNode(root, "main");
+    if (!cover || !terminal || checking()) return false;
+    const enabled = window()?.platform === "windows" && !settings().wsl && (!sidebar?.hidden || this.recoveryRequest);
+    const connection = enabled ? machines().find(machine => !machine.name)?.layout : null;
+    let recovery = enabled ? shared(RECOVERY_VIEW) : null;
+    const reconnected = connection === "ready" && this.recoveryConnection !== "ready" && recovery?.spaces !== null;
+    if (enabled && (!this.recoveryRequest || reconnected)) {
+      const request = `${Date.now()}-${Math.random()}`;
+      this.recoveryRequest = request;
+      recovery = { request, spaces: null };
+      setShared(RECOVERY_VIEW, recovery);
+      cx.timer.after(35000, () => {
+        const current = shared(RECOVERY_VIEW);
+        if (current?.request !== request || current.spaces?.length === 0) return;
+        if (shared("layout") === "herdr-readable") {
+          run("layout.show", { id: terminal.id });
+          run("layout.hide", { id: cover.id });
+        }
+        setShared(RECOVERY_VIEW, { request, spaces: [] });
+      });
+    }
+    this.recoveryConnection = connection;
+    const waiting = Boolean(enabled && connection !== "unavailable" && !space?.machine &&
+      (recovery?.spaces === null || recovery?.spaces?.includes(space?.id)));
+    if (this.recoveryWaiting !== waiting) {
+      this.recoveryWaiting = waiting;
+      cx.spawn(async () => {
+        if (this.recoveryWaiting !== waiting) return;
+        run(waiting ? "layout.hide" : "layout.show", { id: terminal.id });
+        run(waiting ? "layout.show" : "layout.hide", { id: cover.id });
+      });
+    }
+    return waiting;
+  }
+
   render(cx) {
     const t = theme();
     if (this.actionOverlay) return this.actionOverlay.render(t);
     const space = spaces().find(p => p.active);
-    const shown = space?.tabs ?? [];
+    const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
+    const recovering = this.syncTerminalView(space, root, sidebar, cx);
+    const shown = recovering ? [] : space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const allPanes = panes();
-    const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     rememberWidth(root, sidebar);
     this.syncSidebar(sidebar);
     // With the sidebar gone the sheet would touch the window's edge: give it the same margin as on the right.
@@ -274,7 +313,7 @@ export default class Tabs extends View {
       })
       .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.pressed = null; })
       .on_mouse_up("left", () => { this.pressed = null; })
-      .on_scroll_wheel(e => this.wheel(e))
+      .on_scroll_wheel(e => { if (!recovering) this.wheel(e); })
       .when(Boolean(sidebar?.hidden), el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .child(Button.new("restore-sidebar").size(28).flex_none().flex().items_center().justify_center().rounded(6)
           .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).focus(s => s.bg(t.selected))
@@ -285,8 +324,8 @@ export default class Tabs extends View {
           .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
           .children(shown.map(item)))
         .when(shown.length > 0, el => el.child(Scrollbar.horizontal("tab-scroll").viewport_from_layout().absolute().top(6).left(0).right(0).h(9))))
-      .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
-        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
+      .when(!recovering, el => el.child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
+        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .when(showActions, el => el.child(actionControl(this, t, space, selected, compactActions)))
