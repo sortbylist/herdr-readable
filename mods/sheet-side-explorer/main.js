@@ -5,6 +5,7 @@ import { ArchiveAction } from "./agent-archive.js";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
+import { chooseSpaceFolder, SpaceFolderPrompt } from "./new-space.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
 export default class SheetSide extends View {
@@ -12,6 +13,10 @@ export default class SheetSide extends View {
     const options = props();
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
+    if (this.part === "new-space") {
+      this.spacePicker = new SpaceFolderPrompt(options);
+      return;
+    }
     const persist = !checking();
     if (this.part === "archive" && persist) {
       this.archive = new ArchiveAction(options, () => closeOverlay(options.overlay));
@@ -122,7 +127,7 @@ export default class SheetSide extends View {
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
       .child(this.heading(t, narrow ? "" : "Spaces").mt(1).mx(narrow ? 0 : 8)
         .when(narrow, el => el.justify_center().px(0))
-        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))
+        .child(this.button(t, "sheet-new-space", "plus", "New space", (_e, cx) => chooseSpaceFolder(cx))))
       .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(narrow ? 0 : 8)
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => {
@@ -175,6 +180,7 @@ export default class SheetSide extends View {
   render(cx) {
     const t = theme();
     if (this.menu) return this.menu.render(t);
+    if (this.spacePicker) return this.spacePicker.render(t);
     if (this.part === "archive") return this.archiveAction(t);
     const root = layout();
     const node = findNode(root, SIDEBAR.id);

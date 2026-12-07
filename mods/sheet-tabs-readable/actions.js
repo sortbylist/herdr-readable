@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { Button, h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { closeOverlay, focused, home, notify, openOverlay, panes, run, settings, shared, setShared, spaces, window } from "herdr";
+import { closeOverlay, notify, openOverlay, run, settings, shared, setShared, spaces, window } from "herdr";
 
 const MOD = "sheet-tabs-readable";
 const STORE = "t3-actions.actions";
@@ -9,7 +9,7 @@ const PLACES = [["tab", "Tab"], ["right", "Right"], ["down", "Down"]];
 const FIELDS = [
   ["name", "Name", "Dev"],
   ["command", "Command", "npm run dev"],
-  ["cwd", "Folder (optional)", "Focused terminal’s folder"],
+  ["cwd", "Folder (optional)", "Relative to project or absolute"],
 ];
 const ROW_HEIGHT = 30;
 const MENU_HEIGHT = 300;
@@ -37,22 +37,20 @@ function openActions(actionScreen, source, id, bounds) {
 }
 
 function runAction(action, source) {
-  const focus = focused();
   const space = spaces().find(candidate => candidate.active);
-  const tab = space?.tabs.find(candidate => candidate.active);
-  if (!space || space.id !== source.space || tab?.id !== source.tab) {
+  if (space?.id !== source.space || !space.tabs.some(tab => tab.active && tab.id === source.tab)) {
     notify({ level: "warning", title: "The active tab changed", body: "Open Actions from the tab where you want to run the command." });
     return;
   }
-  const currentFolder = (focus?.tab === tab.id && focus.cwd) ||
-    panes().find(pane => pane.tab === tab.id && pane.cwd)?.cwd || space.folder;
-  const nativeWindows = !space.machine && window()?.platform === "windows" && !settings().wsl;
-  const override = action.cwd;
-  let folder = currentFolder;
-  if (override) {
-    if (!space.machine && !settings().wsl && /^~(?:[/\\]|$)/.test(override)) folder = home() + override.slice(1);
-    else if (currentFolder && !/^(?:[/\\]|[A-Za-z]:[/\\]|~(?:\/|$))/.test(override)) folder = `${currentFolder.replace(/[/\\]+$/, "")}/${override}`;
-    else folder = override;
+  const nativeWindows = !space.machine && !settings().wsl && window()?.platform === "windows";
+  const override = action.cwd?.trim();
+  let folder = override;
+  if (!override || !/^(?:\/|\\\\|[A-Za-z]:[/\\])/.test(override)) {
+    if (!space.folder) {
+      notify({ level: "warning", title: "Space folder unavailable", body: "Enter an absolute folder for this Action." });
+      return;
+    }
+    folder = override ? `${space.folder.replace(/[/\\]+$/, "")}/${override}` : space.folder;
   }
   const argv = nativeWindows
     ? ["powershell.exe", "-NoLogo", "-NoProfile", "-Command", action.command]

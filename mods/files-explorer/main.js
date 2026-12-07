@@ -1,7 +1,7 @@
-// A lazy file browser for the focused pane's folder, with bounded read-only previews.
+// A lazy file browser for the active Space's starting folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
 import { imagePath, ImageViewport, loadImage } from "./image-preview.js";
 
@@ -50,10 +50,8 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
 }
 
 function location() {
-  const space = spaces().find(s => s.active), f = focused();
-  const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
-  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
+  const space = spaces().find(s => s.active);
+  return { cwd: space?.folder, on: space?.machine ?? null, space: space?.id };
 }
 const key = () => JSON.stringify(location());
 const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
