@@ -63,6 +63,12 @@ export class AgentRecovery {
           this.runtime = runtime;
           this.cleanupTabs.clear();
         }
+        const changed = result.stdout !== this.lastResult;
+        if (changed) {
+          const opened = new Set(open.map(({ key }) => key));
+          this.sessions = pending.filter(session => !opened.has(session.key));
+          this.lastResult = result.stdout;
+        }
         for (const { key, terminal } of open) {
           const request = this.opening.get(key);
           if (!request) continue;
@@ -70,11 +76,7 @@ export class AgentRecovery {
           if (request.pinned) run("terminal.pin", { terminal, pinned: true });
         }
         this.scanned = true;
-        if (result.stdout !== this.lastResult) {
-          this.sessions = pending;
-          this.lastResult = result.stdout;
-          cx.notify();
-        }
+        if (changed) cx.notify();
         await this.cleanReplacementPanes(cx, script);
       } catch {} finally {
         this.scanning = false;
@@ -128,6 +130,7 @@ export class AgentRecovery {
     if (!this.sessions.length || !ready()) return [];
     const locations = new Map(spaces().filter(space => !space.machine).map(space => [space.id, space]));
     return this.sessions.flatMap(session => {
+      if (this.opening.has(session.key)) return [];
       const space = locations.get(session.space);
       if (!space) return [];
       const tab = space.tabs.find(tab => tab.id === session.tab);

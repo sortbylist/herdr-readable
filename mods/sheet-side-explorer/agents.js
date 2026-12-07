@@ -244,7 +244,6 @@ export class AgentList {
     const duration = age(now - (this.changed[a.address]?.at ?? a.since ?? now));
     const machine = !a.resume && a.address.includes("/") ? a.address.split("/")[0] : null;
     const title = detail ?? a.program?.name ?? label;
-    const resuming = a.resume && this.recovery.opening.has(a.resume.key);
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     const tools = h_flex().h(19).gap(4).flex_none().items_center()
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
@@ -289,7 +288,7 @@ export class AgentList {
           .when(members.length > 0 && !forced, icon => icon.on_click(toggle)))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(a.space_name))
         .child(div().flex_none().text_size(11).text_color(t.dim)
-          .child(a.resume ? (resuming ? "Opening…" : "Resume") : duration))
+          .child(a.resume ? "Resume" : duration))
         .child(mark(t, a.viewedDone ? null : a.status, true, Boolean(a.resume))))
       .child(div().min_w(0).max_h(36).overflow_hidden().whitespace_normal().line_height("18px")
         .font_medium().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title))
