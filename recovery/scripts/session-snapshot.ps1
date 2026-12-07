@@ -1,7 +1,7 @@
 param(
     [string] $Previous,
-    [ValidatePattern('^t[0-9a-z]+$')] [string] $CheckShell,
-    [ValidatePattern('^\d+:\d+:\d+$')] [string] $Identity
+    [ValidatePattern('^t[0-9a-z]+(?:,t[0-9a-z]+)*$')] [string] $RebuiltShells,
+    [ValidatePattern('^\d+$')] [string] $Runtime
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,29 +20,6 @@ function Get-TerminalIdentity($Terminal) {
     if ($shell) { "$($Terminal.created_ms):$($Terminal.pid):$($shell.StartTime.ToUniversalTime().Ticks)" }
 }
 
-if ($CheckShell) {
-    $terminal = Get-CoreJson get $CheckShell
-    $result = 'used'
-    if ($terminal.state -eq 'live' -and !$terminal.status -and !$terminal.reported -and $terminal.keep -and
-        (Get-TerminalIdentity $terminal) -eq $Identity) {
-        if (!$terminal.foreground) {
-            $result = 'waiting'
-        } elseif ($terminal.foreground.pid -eq $terminal.pid -and $terminal.foreground.name -match '^(pwsh|powershell)(\.exe)?$' -and
-            !(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($terminal.pid)")) {
-            $screen = Get-CoreJson read $CheckShell --lines 12
-            $marker = '(?m)^-- the program above ended; this is a new shell --[ \t]*\r?$'
-            $parts = $screen.text -split $marker, 2
-            if ($screen.complete) {
-                $inputText = $parts[-1].Trim()
-                if (!$inputText) { $result = 'waiting' }
-                elseif ($inputText -ieq "PS $($terminal.foreground.cwd)>") { $result = 'empty' }
-            }
-        }
-    }
-    @{ shell = $result } | ConvertTo-Json -Compress
-    return
-}
-
 function Get-ClaudeSessionFile($Checkpoint) {
     $config = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' }
     $projects = Join-Path $config 'projects'
@@ -55,8 +32,26 @@ function Get-ClaudeSessionFile($Checkpoint) {
 }
 
 $status = Get-CoreJson server status
+$coreStart = (Get-Process -Id $status.pid).StartTime.ToUniversalTime()
+$runtime = $coreStart.Ticks.ToString()
+if ($RebuiltShells) {
+    if ($Runtime -ne $runtime) { throw 'Herdr Core restarted during recovery cleanup' }
+    $started = ([DateTimeOffset]$coreStart).ToUnixTimeMilliseconds()
+    $rebuilt = @(foreach ($address in $RebuiltShells.Split(',')) {
+        try { $terminal = Get-CoreJson get $address } catch { continue }
+        if ($terminal.state -ne 'live' -or $terminal.status -or $terminal.reported -or
+            !$terminal.created_ms -or $terminal.created_ms -ge $started) { continue }
+        $shell = Get-Process -Id $terminal.pid -ErrorAction SilentlyContinue
+        if ($shell -and $shell.ProcessName -in @('pwsh', 'powershell') -and $shell.StartTime.ToUniversalTime() -ge $coreStart) {
+            $address
+        }
+    })
+    if ((Get-CoreJson server status).pid -ne $status.pid) { throw 'Herdr Core restarted during recovery cleanup' }
+    ConvertTo-Json -InputObject $rebuilt -Compress
+    return
+}
+
 $listing = Get-CoreJson ls
-$runtime = (Get-Process -Id $status.pid).StartTime.ToUniversalTime().Ticks.ToString()
 $previousAddresses = @($Previous -split ',')
 $liveAddresses = @($listing.terminals | Where-Object { $_.state -eq 'live' } | ForEach-Object address)
 $terminals = @{}

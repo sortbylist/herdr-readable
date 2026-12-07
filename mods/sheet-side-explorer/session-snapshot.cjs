@@ -14,8 +14,8 @@ const scanCore = extra => JSON.parse(execFileSync("pwsh.exe", [...args, ...extra
   encoding: "utf8", timeout: 12000, windowsHide: true,
 }));
 
-if (process.argv[2] === "--check-shell") {
-  console.log(JSON.stringify(scanCore(["-CheckShell", process.argv[3], "-Identity", process.argv[4]])));
+if (process.argv[2] === "--rebuilt-shells") {
+  console.log(JSON.stringify(scanCore(["-Runtime", process.argv[3], "-RebuiltShells", process.argv[4]])));
   return;
 }
 
@@ -54,7 +54,7 @@ function withTab(row) {
   return tab ? { ...row, tabName: tab.name, tabIndex: tab.index } : row;
 }
 
-const records = scan.records.map(withTab);
+const records = scan.records.map(row => withTab({ ...row, observedRuntime: scan.runtime }));
 const open = new Set(records.map(key));
 const live = new Set(scan.live);
 const replaced = (previous.open ?? []).flatMap(row => {
@@ -62,19 +62,23 @@ const replaced = (previous.open ?? []).flatMap(row => {
   if (!terminal || terminal.app) return [];
   const changed = row.identity ? row.identity !== terminal.identity
     : row.shell !== terminal.shell || previous.runtime !== scan.runtime;
-  return changed ? [withTab({ ...row, space: terminal.space, tab: terminal.tab, replacement: terminal.identity })] : [];
+  return changed ? [withTab({
+    ...row, observedRuntime: row.observedRuntime ?? previous.runtime, space: terminal.space, tab: terminal.tab,
+    replacement: terminal.identity,
+  })] : [];
 });
 const pending = [...new Map([...(previous.pending ?? []), ...replaced].map(row => [key(row), row])).values()]
   .filter(row => spaces.has(row.space) && !open.has(key(row)) && exists(row.file))
   .map(row => {
     const terminal = scan.terminals[row.terminal];
-    if (row.replacement || !terminal || terminal.app || terminal.space !== row.space || terminal.tab !== row.tab ||
-        terminal.identity === row.identity) return row;
+    if (!terminal || terminal.app || terminal.space !== row.space || terminal.tab !== row.tab ||
+        terminal.identity === row.identity || terminal.identity === row.replacement) return row;
     return withTab({ ...row, replacement: terminal.identity });
   });
 const observed = new Set(records.map(row => row.terminal));
 const retained = (previous.open ?? []).filter(row => !observed.has(row.terminal) && !scan.terminals[row.terminal] &&
-  live.has(row.terminal) && spaces.get(row.space)?.some(tab => tab.id === row.tab) && exists(row.file));
+  live.has(row.terminal) && spaces.get(row.space)?.some(tab => tab.id === row.tab) && exists(row.file))
+  .map(row => ({ ...row, observedRuntime: row.observedRuntime ?? previous.runtime }));
 const next = { core: scan.core, runtime: scan.runtime, open: [...records, ...retained], pending, scannedAt };
 if (!previous.scannedAt || previous.scannedAt <= scannedAt) {
   mkdirSync(dirname(path), { recursive: true });
@@ -83,10 +87,18 @@ if (!previous.scannedAt || previous.scannedAt <= scannedAt) {
   renameSync(temp, path);
 }
 
+function isRebuilt(row) {
+  const terminal = scan.terminals[row.terminal];
+  const original = row.identity?.split(":").at(-1);
+  const restarted = row.observedRuntime ? row.observedRuntime !== scan.runtime : original && original < scan.runtime;
+  return Boolean(restarted && row.replacement && row.replacement === terminal?.identity &&
+    !terminal.app && terminal.space === row.space && terminal.tab === row.tab);
+}
+
 const rows = (previous.scannedAt > scannedAt ? previous.pending : pending).map(row => ({
   agent: row.agent, session: row.session, title: row.title, folder: row.folder, space: row.space, tab: row.tab,
   terminal: row.terminal, status: row.status, since: row.since, pinned: row.pinned, key: key(row),
-  replacement: row.replacement, tabName: row.tabName, tabIndex: row.tabIndex,
+  rebuilt: isRebuilt(row), tabName: row.tabName, tabIndex: row.tabIndex,
   folderAvailable: exists(row.folder, true),
   argv: row.agent === "codex"
     ? ["pwsh.exe", "-NoLogo", "-NoProfile", "-File", join(recovery, "resume-codex.ps1"), "-Session", row.session,

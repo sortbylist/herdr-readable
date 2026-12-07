@@ -9,7 +9,7 @@ export class AgentRecovery {
   constructor(cx, persist) {
     this.sessions = [];
     this.opening = new Map();
-    this.cleanupAttempted = new Set();
+    this.cleanupTabs = new Map();
     this.display = {};
     if (!persist) return;
     try { this.display = JSON.parse(localStorage.getItem(storageKey) ?? "{}") ?? {}; } catch {}
@@ -61,8 +61,7 @@ export class AgentRecovery {
         const { pending, open, runtime } = JSON.parse(result.stdout);
         if (this.runtime !== runtime) {
           this.runtime = runtime;
-          this.cleanupDeadline = Date.now() + 45000;
-          this.cleanupAttempted.clear();
+          this.cleanupTabs.clear();
         }
         for (const { key, terminal } of open) {
           const request = this.opening.get(key);
@@ -84,40 +83,44 @@ export class AgentRecovery {
   }
 
   async cleanReplacementPanes(cx, script) {
-    for (const session of this.sessions) {
-      if (!ready() || Date.now() >= this.cleanupDeadline) return;
-      if (!session.replacement || this.cleanupAttempted.has(session.replacement)) continue;
-      const target = () => panes().find(pane => pane.terminal === session.terminal && pane.tab === session.tab &&
-        !pane.status && pane.program?.shell);
-      const pane = target();
-      if (!pane) continue;
-      const topology = () => {
-        const space = spaces().find(space => !space.machine && space.id === session.space);
-        const tab = space?.tabs.find(tab => tab.id === pane.tab);
-        return tab && { tab, onlyTab: space.tabs.length === 1 };
-      };
-      const check = async () => {
-        const result = await exec("node", [script, "--check-shell", session.terminal, session.replacement], { timeout: 15000 });
-        return result.code === 0 ? JSON.parse(result.stdout).shell : "waiting";
-      };
-      let shell = await check();
-      if (shell === "waiting") continue;
-      this.cleanupAttempted.add(session.replacement);
-      if (shell !== "empty" || !ready() || Date.now() >= this.cleanupDeadline || target()?.pane !== pane.pane) continue;
+    const affected = new Set(this.sessions.filter(session => session.rebuilt).map(session => session.space));
+    const localSpaces = spaces().filter(space => !space.machine && affected.has(space.id));
+    if (!ready() || !localSpaces.length) return;
+    const tabs = new Set(localSpaces.flatMap(space => space.tabs.map(tab => tab.id)));
+    const candidates = panes().filter(pane => tabs.has(pane.tab) && localAddress(pane.terminal) && !pane.app && !pane.status);
+    if (!candidates.length) return;
+    const result = await exec("node", [script, "--rebuilt-shells", this.runtime,
+      candidates.map(pane => pane.terminal).join(",")], { timeout: 15000 });
+    if (result.code !== 0 || !ready()) return;
+    const rebuilt = new Set(JSON.parse(result.stdout));
+    const targets = new Map(candidates.filter(pane => rebuilt.has(pane.terminal)).map(pane => [pane.pane, pane.terminal]));
 
-      let current = topology();
-      if (current?.onlyTab && current.tab.panes === 1) {
-        run("tab.new", { space: session.space, focus: false });
-        for (let attempt = 0; attempt < 30 && ready() && topology()?.onlyTab; attempt++) await cx.sleep(100);
-        shell = await check();
-        current = topology();
+    for (const space of localSpaces) {
+      const current = () => spaces().find(current => !current.machine && current.id === space.id);
+      const matches = pane => targets.get(pane.pane) === pane.terminal && localAddress(pane.terminal) && !pane.app && !pane.status;
+      const oldTabs = new Set(space.tabs.map(tab => tab.id));
+      if (!ready() || !current() || !panes().some(pane => oldTabs.has(pane.tab) && matches(pane))) continue;
+      let starting = this.cleanupTabs.get(space.id);
+      const replacement = () => {
+        const terminalTabs = new Set(panes().filter(pane => localAddress(pane.terminal)).map(pane => pane.tab));
+        return current()?.tabs.find(tab => !starting.has(tab.id) && terminalTabs.has(tab.id));
+      };
+      if (!starting) {
+        starting = new Set(current().tabs.map(tab => tab.id));
+        run("tab.new", { space: space.id, ...(space.folder ? { folder: space.folder } : {}), focus: false });
+        this.cleanupTabs.set(space.id, starting);
       }
-      if (!current || shell !== "empty" || !ready() || Date.now() >= this.cleanupDeadline || target()?.pane !== pane.pane) continue;
-      if (current.tab.panes > 1) run("pane.close", { pane: pane.pane });
-      else if (!current.onlyTab) run("tab.close", { id: pane.tab });
-      else continue;
-      for (let attempt = 0; attempt < 30 && ready() &&
-        panes().some(current => current.pane === pane.pane); attempt++) await cx.sleep(100);
+      for (let attempt = 0; attempt < 30 && ready() && current() && !replacement(); attempt++) await cx.sleep(100);
+      const keeper = replacement();
+      if (!keeper || !ready()) continue;
+      for (const tab of current().tabs) {
+        if (!oldTabs.has(tab.id) || tab.id === keeper.id) continue;
+        const peers = panes().filter(pane => pane.tab === tab.id);
+        const oldPanes = peers.filter(matches);
+        if (!oldPanes.length) continue;
+        if (oldPanes.length === tab.panes) run("tab.close", { id: tab.id, confirmed: true });
+        else for (const pane of oldPanes) run("pane.close", { pane: pane.pane });
+      }
     }
   }
 
