@@ -18,18 +18,22 @@ const stopPress = (_event, cx) => cx.stop_propagation();
 const chromeIcon = name => svg(`mods/workspace-chrome/${name}.svg`).size(14).flex_none();
 const glyph = name => ICONS.get(name) ? chromeIcon(ICONS.get(name)) : svg(`mods/${MOD}/action-play.svg`).size(14).flex_none();
 
-function actionState() {
-  const saved = shared(STORE);
+function actionStore(space) {
+  return `${STORE}.${space}`;
+}
+
+function actionState(key) {
+  const saved = shared(key);
   return Array.isArray(saved?.list) ? saved : { list: [] };
 }
 
-function openActions(actionScreen, options = {}, bounds) {
+function openActions(actionScreen, source, id, bounds) {
   const menu = actionScreen === "menu";
   const zoom = Number(settings().zoom) || 1;
   openOverlay({ mod: MOD, kind: menu ? "popup" : "dialog", width: menu ? MENU_WIDTH : 465,
     ...(bounds ? { at: { x: bounds.x + bounds.width - MENU_WIDTH * zoom, y: bounds.y + bounds.height + 4 * zoom } } : {}),
-    ...(menu ? { height: Math.min(MENU_HEIGHT, actionState().list.length * ROW_HEIGHT) + 40 } : {}),
-    props: { actionScreen, ...options } });
+    ...(menu ? { height: Math.min(MENU_HEIGHT, actionState(actionStore(source.space)).list.length * ROW_HEIGHT) + 40 } : {}),
+    props: { actionScreen, source, ...(id ? { id } : {}) } });
 }
 
 function runAction(action, source) {
@@ -54,7 +58,8 @@ function runAction(action, source) {
     ? ["powershell.exe", "-NoLogo", "-NoProfile", "-Command", action.command]
     : ["sh", "-c", action.command];
   run("terminal.open", { argv, name: action.name, place: action.place ?? "tab", ...(folder ? { folder } : {}) });
-  setShared(STORE, { ...actionState(), last: action.id });
+  const key = actionStore(space.id);
+  setShared(key, { ...actionState(key), last: action.id });
 }
 
 function button(t, id, label, click, press = stopPress) {
@@ -64,11 +69,11 @@ function button(t, id, label, click, press = stopPress) {
 }
 
 export function actionControl(view, t, space, tab, compact) {
-  const { list, last } = actionState();
+  const { list, last } = actionState(actionStore(space.id));
   const action = list.find(item => item.id === last) ?? list[0];
   const source = { space: space.id, tab };
   const primary = button(t, "action-primary", action ? `Run ${action.name}` : "Add action",
-    () => action ? runAction(action, source) : openActions("edit"))
+    () => action ? runAction(action, source) : openActions("edit", source))
     .when(compact, el => el.w(28).px(0))
     .child(action ? glyph(action.icon) : chromeIcon("plus"))
     .when(!compact, el => el.child(div().max_w(80).min_w(0).truncate().child(action?.name ?? "Add action")))
@@ -79,7 +84,7 @@ export function actionControl(view, t, space, tab, compact) {
       .child(button(t, "actions-menu-open", "Actions", () => {
         const bounds = view.actionMenuBounds;
         view.actionMenuBounds = null;
-        openActions("menu", { source }, bounds);
+        openActions("menu", source, undefined, bounds);
       }, (event, cx) => {
         cx.stop_propagation();
         view.actionMenuBounds = event.bounds;
@@ -89,7 +94,8 @@ export function actionControl(view, t, space, tab, compact) {
 export class ActionOverlay {
   constructor(options, cx) {
     this.options = options;
-    this.action = actionState().list.find(item => item.id === options.id);
+    this.store = actionStore(options.source.space);
+    this.action = actionState(this.store).list.find(item => item.id === options.id);
     if (options.actionScreen === "edit") {
       this.icon = this.action?.icon ?? "play";
       this.place = this.action?.place ?? "tab";
@@ -115,21 +121,21 @@ export class ActionOverlay {
   save() {
     const { name, command, cwd } = Object.fromEntries(this.inputs.map(({ key, input }) => [key, input.value().trim()]));
     if (!name || !command) return;
-    const state = actionState();
+    const state = actionState(this.store);
     const id = this.action?.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const action = { id, name, command, icon: this.icon, place: this.place, ...(cwd ? { cwd } : {}) };
     const list = this.action ? state.list.map(item => item.id === id ? action : item) : [...state.list, action];
-    setShared(STORE, { ...state, list });
+    setShared(this.store, { ...state, list });
     this.close();
   }
 
   edit(action) {
     this.close();
-    openActions("edit", { id: action?.id });
+    openActions("edit", this.options.source, action?.id);
   }
 
   menu(t) {
-    const { list } = actionState();
+    const { list } = actionState(this.store);
     const pick = action => {
       this.close();
       runAction(action, this.options.source);
@@ -187,7 +193,7 @@ export class ActionOverlay {
       .child(h_flex().gap(8).items_center()
         .when(Boolean(this.action), el => el.child(button(t, "action-delete", "Delete action", () => {
           this.close();
-          openActions("confirm", { id: this.action.id });
+          openActions("confirm", this.options.source, this.action.id);
         }).text_color(t.blocked).child("Delete")))
         .child(div().flex_1())
         .child(button(t, "action-cancel", "Cancel", () => this.close()).bg(t.input).child("Cancel"))
@@ -197,10 +203,10 @@ export class ActionOverlay {
 
   confirm(t) {
     const remove = () => {
-      const state = actionState();
+      const state = actionState(this.store);
       const id = this.options.id;
       const list = state.list.filter(action => action.id !== id);
-      setShared(STORE, { ...state, list, last: state.last === id ? list[0]?.id ?? null : state.last ?? null });
+      setShared(this.store, { ...state, list, last: state.last === id ? list[0]?.id ?? null : state.last ?? null });
       this.close();
     };
     const cancel = () => this.edit(this.action);
