@@ -30,6 +30,16 @@ function spaceLocations(sp, ps) {
   });
   return { spaceByTab, locations };
 }
+
+function folderLines(folder, width) {
+  const characters = Array.from(folder);
+  const lineLength = Math.max(1, Math.floor(width / 6));
+  if (characters.length <= lineLength) return [folder];
+  const firstLine = characters.slice(0, lineLength);
+  const separator = Math.max(firstLine.lastIndexOf("/"), firstLine.lastIndexOf("\\")) + 1;
+  const split = separator >= lineLength / 2 ? separator : lineLength;
+  return [characters.slice(0, split).join(""), characters.slice(split).join("")];
+}
 const RAIL_CELL = 32;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
@@ -408,12 +418,12 @@ export class SpaceList {
   }
 
   // The rows, under a header per machine once one isn't this computer.
-  grouped(t, collapsed, sp, ms, colors) {
+  grouped(t, collapsed, sp, ms, colors, width) {
     const rows = this.ordered(sp, ms);
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = r => {
       const fill = markFill(t, colors[r.w.id]);
-      return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp);
+      return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp, width);
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -523,15 +533,21 @@ export class SpaceList {
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree }, t, fill, fromIndex, sp) {
+  row({ w, i, g, tree }, t, fill, fromIndex, sp, width) {
     const on = w.active;
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
+    const pathLabel = w.folder && v_flex().id(`space-folder-${w.id}`).min_w(0).mt(1)
+      .text_size(11).text_color(t.dim).tooltip(w.folder)
+      .children(folderLines(w.folder, width - (tree ? 76 : 59)).map((line, index) =>
+        div().min_w(0).h(14).line_height("14px").truncate()
+          .when(index === 1, el => el.text_ellipsis_start()).child(line)));
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(tree ? 28 : 30)
+      .py(5)
+      .min_h(tree ? 28 : 30)
       .flex_none()
       .justify_center()
       .rounded(7)
@@ -571,13 +587,19 @@ export class SpaceList {
       .child(
         h_flex()
           .gap(9)
-          .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
-          .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
-            .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
+          .items_start()
+          .when(Boolean(tree), el => el.pl(22))
+          .child(h_flex().h(18).flex_none().items_center().justify_center()
+            .when(Boolean(tree), el => el.child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+            .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
+            .when(!tree && !letters, el => el.w(15)
+              .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
+          .child(v_flex().flex_1().min_w(0)
+            .child(h_flex().h(18).gap(9).items_center()
+              .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted)
+                .child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+              .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()))
+            .when(Boolean(pathLabel), el => el.child(pathLabel))),
       );
   }
 
@@ -595,7 +617,7 @@ export class SpaceList {
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .on_mouse_down("right", () => this.menu(w))
-      .tooltip(w.name)
+      .tooltip(w.folder ? `${w.name}\n${w.folder}` : w.name)
       // The same mark as the open list (the color dot a size up), so a folded space is still recognised.
       .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)
         : emoji ? div().text_size(14).child(emoji)
@@ -603,7 +625,7 @@ export class SpaceList {
       .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
-  rows(t, collapsed, sp) {
+  rows(t, collapsed, sp, width) {
     const ms = machines();
     const colors = { ...(shared("space.colors") ?? {}) };
     let changed = false;
@@ -628,6 +650,6 @@ export class SpaceList {
       changed = true;
     }
     if (changed) setShared("space.colors", colors);
-    return this.grouped(t, collapsed, sp, ms, colors);
+    return this.grouped(t, collapsed, sp, ms, colors, width);
   }
 }
