@@ -1,6 +1,8 @@
-import { View, div, list, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar, TextView, v_virtual_list, v_resizable, resizable_panel } from "gpui-base";
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, Scrollbar, TextView, v_resizable, resizable_panel } from "gpui-base";
 import { spaces, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { ContentFind } from "./content-find.js";
+import { DiffView } from "./diff-view.js";
 import { withInputPaste } from "./input-paste.js";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
 import { imagePath, ImageViewport, loadImage } from "./image-preview.js";
@@ -58,49 +60,22 @@ const key = () => JSON.stringify(location());
 // the folder watch would see it, and every refresh would start the next one.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const countLines = (text) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
-const wideGlyph = /[\p{Ideographic}\p{Emoji_Presentation}\p{Extended_Pictographic}\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]/gu;
-
-// Keep room for spacing marks and give wide glyphs at least two columns.
-function displayColumns(text) {
-  let columns = text.length;
-  for (const glyph of text.match(wideGlyph) ?? []) {
-    if (glyph.length === 1) columns++;
-  }
-  return columns;
-}
-
-// The diff was laid out for 11px text: 20px rows, 7px characters.
-const rowHeight = size => Math.ceil(size * 1.8), charWidth = size => size * 0.64;
-
-// Text draws a tab as nothing: pad each to the next 4-column stop.
-const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
 const markdownPath = path => /\.(?:md|markdown|mdown|mkd)$/i.test(path ?? "");
 
-function action(id, label, active, t, onClick) {
-  return div().id(id).flex_none().px(7).py(3).rounded(5).text_size(11).cursor_pointer()
+function action(id, icon, label, active, t, onClick) {
+  return div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
+    .accessibility_label(label).tooltip(label)
     .text_color(active ? t.foreground : t.muted).when(active, el => el.bg(t.selected))
-    .hover(style => style.bg(t.hover)).on_click(onClick).child(label);
-}
-
-// Numbers each diff line once, so a frame only draws the rows on screen.
-function diffRows(lines) {
-  let old = 0, next = 0;
-  return lines.map((line) => {
-    const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
-    if (match) { old = +match[1]; next = +match[2]; return { kind: "@", text: line }; }
-    const kind = line[0];
-    if (kind === "-") return { kind, number: old++, text: untab(line.slice(1)) || " " };
-    if (kind === "+") return { kind, number: next++, text: untab(line.slice(1)) || " " };
-    if (kind === " ") { old++; return { kind, number: next++, text: untab(line.slice(1)) || " " }; }
-    return { kind: "", text: line };
-  });
+    .hover(style => style.bg(t.hover)).on_click(onClick).child(svg(`mods/${icon}.svg`).size(15));
 }
 
 export default class Changes extends View {
   init(_props, cx) {
     this.setFiles([]); this.folderOverrides = new Set(); this.defaultFolderExpanded = true;
     this.imageViewport = new ImageViewport();
-    this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
+    this.diff = new DiffView(cx); this.diffText = ""; this.message = ""; this.handle = cx.focus_handle();
+    this.diffTarget = { select: range => this.diff.reveal(range) };
+    this.find = new ContentFind(this.handle, cx);
     this.wrap = localStorage.getItem("diff.wrap") !== "false";
     this.markdown = false;
     this.input = InputState.new({ placeholder: "Commit message" });
@@ -160,8 +135,10 @@ export default class Changes extends View {
       this.context?.watch?.pending?.cancel();
       this.context = { key: next, on, dirtyAt: 0 }; this.root = null; this.setFiles([]); this.open = null;
       this.folderOverrides.clear(); this.defaultFolderExpanded = true;
+      this.find.hide();
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.closed = false; this.limited = false;
       this.markdown = false; this.preview = null; this.image = null; this.imageViewport.reset();
+      this.updateFindTarget();
       this.loading = false;
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
@@ -188,7 +165,10 @@ export default class Changes extends View {
       try {
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
         if (!this.current(context)) return;
-        if (top.code !== 0) { this.root = null; this.setFiles([]); this.setLines([]); this.open = null; this.error = "Not a git repository"; return; }
+        if (top.code !== 0) {
+          this.root = null; this.setFiles([]); this.open = null; this.find.hide(); this.setLines([]);
+          this.updateFindTarget(); this.error = "Not a git repository"; return;
+        }
         const root = top.stdout.trim(), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
         this.watch(root, context, cx);
         const scan = await repoStatus(root, on, request, cx, () => this.context === context);
@@ -227,7 +207,8 @@ export default class Changes extends View {
         if (!this.current(context)) return;
         this.root = root; this.on = on; this.hasHead = hasHead; this.setFiles(files); this.limited = entries.length > 1000; this.error = null;
         if (this.open && !files.some((f) => f.path === this.open)) {
-          this.open = null; this.setLines([]); this.preview = null; this.image = null; this.imageViewport.reset();
+          this.open = null; this.find.hide(); this.setLines([]); this.preview = null; this.image = null; this.imageViewport.reset();
+          this.updateFindTarget();
         }
         // The first file's diff shows until you pick another.
         if (!this.open && !this.closed && files.length) this.open = files[0].path;
@@ -280,9 +261,11 @@ export default class Changes extends View {
   }
 
   setLines(lines) {
-    this.rows = diffRows(lines);
-    this.longest = Math.max(0, ...this.rows.map(row => displayColumns(row.text)));
-    this.gutterChars = Math.max(4, String(Math.max(0, ...this.rows.map(row => row.number ?? 0))).length);
+    const text = lines.join("\n").replace(/\r\n/g, "\n");
+    if (text === this.diffText) return;
+    this.diffText = text;
+    this.diff.setLines(text ? text.split("\n") : []);
+    this.updateFindTarget();
   }
 
   async loadMarkdown(path, context) {
@@ -297,10 +280,12 @@ export default class Changes extends View {
     this.preview = text === null || text.includes("\0")
       ? { error: "Cannot preview this Markdown file" }
       : { text: text.slice(0, 400000), truncated: text.length > 400000 };
+    this.updateFindTarget();
   }
 
   showMarkdown(show, cx) {
     this.markdown = show;
+    if (!this.find.open) this.handle.focus();
     const path = this.open, context = this.context;
     if (show && markdownPath(path)) {
       this.preview = null;
@@ -309,11 +294,15 @@ export default class Changes extends View {
         cx.notify();
       });
     }
+    this.updateFindTarget();
     cx.notify();
   }
 
   pick(path, cx) {
-    this.open = this.open === path ? null : path; this.setLines([]); this.note = null; this.preview = null; this.image = null;
+    this.open = this.open === path ? null : path; this.note = null; this.preview = null; this.image = null; this.setLines([]);
+    this.updateFindTarget();
+    if (!this.open || imagePath(this.open)) this.find.hide();
+    if (!this.find.open) this.handle.focus();
     this.imageViewport.reset();
     this.closed = !this.open;
     const context = this.context;
@@ -410,37 +399,29 @@ export default class Changes extends View {
     cx.notify();
   }
 
-  gutter(size) { return Math.ceil(this.gutterChars * charWidth(size)) + 2; }
-
-  diffRow({ kind, number, text }, t, size, wrap) {
-    const height = rowHeight(size);
-    const row = div().w_full().min_h(height).flex_none().line_height(`${height}px`)
-      .when(wrap, el => el.whitespace_normal())
-      .when(!wrap, el => el.h(height).whitespace_nowrap());
-    if (kind === "@") return row.px(12).bg(t.raised).text_color(t.dim).child(text);
-    return row.flex().items_start().gap(10).pr(12)
-      .when(kind === "+", el => el.bg(t.ansi2 + "18")).when(kind === "-", el => el.bg(t.ansi1 + "18"))
-      .child(div().w(this.gutter(size)).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
-      .child(div().flex_1().min_w(0).child(text));
+  updateFindTarget() {
+    if (this.markdown && markdownPath(this.open)) this.find.setTarget(this.preview?.text);
+    else this.find.setTarget(this.diff.rows.length ? this.diff.text : undefined, this.diffTarget);
   }
 
   diffToolbar(t, canPreview, showingPreview) {
     const label = this.wrap ? "Turn off word wrap" : "Turn on word wrap";
+    const findLabel = this.find.open ? "Close find (Esc)" : showingPreview ? "Find in preview (Ctrl+F)" : "Find in diff (Ctrl+F)";
     return h_flex().flex_none().h(29).px(8).gap(3).items_center().border_b(1).border_color(t.border)
       .when(canPreview, el => el
-        .child(action("changes-show-diff", "Diff", !showingPreview, t, (_e, cx) => this.showMarkdown(false, cx)))
-        .child(action("changes-show-markdown", "Preview", showingPreview, t, (_e, cx) => this.showMarkdown(true, cx))))
+        .child(action("changes-show-diff", "workspace-chrome/git-compare", "Diff", !showingPreview, t, (_e, cx) => this.showMarkdown(false, cx)))
+        .child(action("changes-show-markdown", "workspace-chrome/file-text", "Markdown preview", showingPreview, t, (_e, cx) => this.showMarkdown(true, cx))))
       .child(div().flex_1())
-      .when(!showingPreview, el => el.child(div().id("changes-toggle-wrap").size(24).flex_none().flex()
-        .items_center().justify_center().rounded(5).cursor_pointer().accessibility_label(label).tooltip(label)
-        .text_color(this.wrap ? t.foreground : t.muted)
-        .when(this.wrap, button => button.bg(t.selected)).hover(style => style.bg(t.hover))
-        .on_click((_e, cx) => {
+      .when(this.find.open || this.find.text !== undefined, el => el.child(action("changes-find", "workspace-chrome/search",
+        findLabel, this.find.open, t, (_e, cx) => this.find.toggle(cx))))
+      .when(!showingPreview, el => el.child(action("changes-toggle-wrap", "changes-readable/word-wrap", label, this.wrap, t,
+        (_e, cx) => {
           this.wrap = !this.wrap;
+          this.diff.selectedRows.clear();
+          if (this.find.open && this.find.selection) this.diff.reveal(this.find.selection);
           localStorage.setItem("diff.wrap", String(this.wrap));
           cx.notify();
-        })
-        .child(svg("mods/changes-readable/word-wrap.svg").size(15))));
+        })));
   }
 
   previewBody(t, size, showingPreview) {
@@ -451,30 +432,19 @@ export default class Changes extends View {
     if (showingPreview) {
       if (this.preview?.text) {
         const text = this.preview.text + (this.preview.truncated ? "\n\n_… (preview truncated)_" : "");
-        return div().size_full().p(12).child(TextView.markdown(`changes-markdown-${this.open}`, text)
+        const view = TextView.markdown(`changes-markdown-${JSON.stringify([this.on, this.root, this.open])}`, text)
           .size_full().raw_html(false).selectable(true).scrollable(true)
           .on_selection_change((selection, cx) => {
             if (selection?.text) cx.write_to_clipboard(selection.text);
-          }));
+          });
+        return div().size_full().p(12).child(this.find.highlight(view, this.preview.text, t));
       }
       return div().p(12).text_color(t.muted)
         .child(this.preview?.error ?? (this.preview ? "Empty Markdown file" : "Loading Markdown…"));
     }
-    const rows = this.rows;
-    const viewId = `changes-diff-${JSON.stringify([this.on, this.root, this.open, this.wrap])}`;
-    if (this.wrap) {
-      return div().size_full().relative()
-        .child(list(viewId, rows.length, index => String(index),
-          index => this.diffRow(rows[index], t, size, true)).size_full())
-        .child(Scrollbar.vertical(viewId).absolute().inset_0());
-    }
-    const innerWidth = Math.ceil(this.longest * charWidth(size)) + this.gutter(size) + 32;
-    return div().size_full().relative()
-      .child(div().id(`${viewId}-horizontal`).size_full().overflow_x_scrollbar()
-        .child(div().w_full().min_w(innerWidth).h_full()
-          .child(v_virtual_list(viewId, rows.length, rowHeight(size), index => String(index),
-            range => rows.slice(range.start, range.end).map(row => this.diffRow(row, t, size, false))).size_full())))
-      .child(Scrollbar.vertical(viewId).viewport_from_layout().absolute().inset_0());
+    if (!this.diff.rows.length) return div();
+    const id = `changes-diff-${JSON.stringify([this.on, this.root, this.open, this.wrap])}`;
+    return this.diff.render(id, this.find, t, size, this.wrap);
   }
 
   render(cx) {
@@ -486,7 +456,7 @@ export default class Changes extends View {
     const canPreview = markdownPath(this.open);
     const showingPreview = canPreview && this.markdown;
     const changeRows = this.changeRows(t);
-    return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+    const panel = v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
@@ -507,8 +477,8 @@ export default class Changes extends View {
           .child(div().min_w(0).truncate().text_size(11).text_color(t.ansi2).child(`+${add}`))
           .child(div().min_w(0).truncate().text_size(11).text_color(t.ansi1).child(`−${del}`)))
         .when(this.tree.folders.size > 0, el => el.child(h_flex().flex_none().items_center()
-          .child(action("changes-expand-all", "Expand All", false, t, (_e, cx) => this.setFoldersExpanded(true, cx)))
-          .child(action("changes-collapse-all", "Collapse All", false, t, (_e, cx) => this.setFoldersExpanded(false, cx))))))
+          .child(action("changes-expand-all", "files-explorer/expand-all", "Expand all folders", false, t, (_e, cx) => this.setFoldersExpanded(true, cx)))
+          .child(action("changes-collapse-all", "files-explorer/collapse-all", "Collapse all folders", false, t, (_e, cx) => this.setFoldersExpanded(false, cx))))))
       .child(v_resizable("changes-preview-split").flex_1().min_h(0).w_full()
         .child(resizable_panel().size(180).size_range(44)
           .child(v_flex().size_full().min_h(0).overflow_hidden()
@@ -520,6 +490,7 @@ export default class Changes extends View {
         .child(resizable_panel().size_range(64)
           .child(v_flex().size_full().min_h(0).overflow_hidden()
             .when(Boolean(this.open) && !imagePath(this.open), el => el.child(this.diffToolbar(t, canPreview, showingPreview)))
+            .when(this.find.open, el => el.child(this.find.render("changes-find-bar", t)))
             .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
               .child(this.previewBody(t, size, showingPreview))
               .when(!this.open && this.files.length > 0, el => el.child(div().absolute().top(6).px(12).text_size(11).text_color(t.dim).child("Select a file to view its changes")))))))
@@ -531,5 +502,6 @@ export default class Changes extends View {
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)), t, "bottom_left").flex_1().min_w(0).w_auto())
         .child(div().id("commit").h(32).px(14).flex().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : "Commit")));
+    return this.find.bind(panel, cx => this.find.show(cx));
   }
 }

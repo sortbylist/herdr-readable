@@ -2,6 +2,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
 import { spaces, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { ContentFind } from "./content-find.js";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
 import { imagePath, ImageViewport, loadImage } from "./image-preview.js";
 
@@ -59,10 +60,12 @@ const markdownPath = path => /\.(?:md|markdown|mdown|mkd)$/i.test(path);
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000, MAX_DEPTH = 40, DIRECTORY_BATCH = 6, POLL_FOLDERS = 24, MAX_TEXT = 400000;
 
-function headerAction(id, label, t, onClick, active = false) {
-  return div().id(id).flex_none().px(7).py(3).rounded(5).text_size(11).cursor_pointer()
+function headerAction(id, icon, label, t, onClick, active = false, spin = false) {
+  return div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
+    .accessibility_label(label).tooltip(label)
     .text_color(active ? t.foreground : t.muted).when(active, el => el.bg(t.selected))
-    .hover(style => style.bg(t.hover)).on_click(onClick).child(label);
+    .hover(style => style.bg(t.hover)).on_click(onClick)
+    .child(svg(`mods/${icon}.svg`).size(15).when(spin, el => el.spin(900)));
 }
 
 async function directory(path, on) {
@@ -94,6 +97,8 @@ export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
     this.imageViewport = new ImageViewport();
+    this.handle = cx.focus_handle();
+    this.find = new ContentFind(this.handle, cx);
     this.wrap = localStorage.getItem("files.wrap") === "true";
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.truncated = new Set(); this.marks = {};
     this.refresh(cx);
@@ -304,6 +309,8 @@ export default class Files extends View {
 
   show(path, cx) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null; this.image = null;
+    if (!path || imagePath(path)) this.find.hide();
+    this.find.setTarget(undefined);
     this.markdown = null;
     this.preview = false;
     this.imageViewport.reset();
@@ -324,11 +331,13 @@ export default class Files extends View {
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
         const markdown = markdownPath(path), truncated = text.length > MAX_TEXT;
-        const content = truncated ? text.slice(0, MAX_TEXT) : text;
+        const content = (truncated ? text.slice(0, MAX_TEXT) : text).replace(/\r\n/g, "\n");
         this.code = EditorState.new({ language: markdown ? "markdown" : (LANG[ext] ?? ext), readonly: true, soft_wrap: this.wrap,
           value: truncated ? content + "\n… (file truncated)" : content,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        this.source = content;
         if (markdown) this.markdown = { text: content, truncated };
+        this.updateFindTarget();
       } catch (error) {
         if (current()) {
           this.fileError = imagePath(path) ? String(error.message ?? error) : "Cannot preview this file (binary, too large, or unreadable)";
@@ -345,14 +354,19 @@ export default class Files extends View {
     cx.notify();
   }
 
+  updateFindTarget() {
+    if (this.preview) this.find.setTarget(this.markdown?.text);
+    else this.find.setEditor(this.code, this.source);
+  }
+
   fileBody(t) {
     if (this.preview && this.markdown) {
       const { text, truncated } = this.markdown;
       if (!text) return div().p(12).text_color(t.dim).child("Empty Markdown file");
+      const view = TextView.markdown(`files-markdown-${JSON.stringify([this.on, this.root, this.file])}`, text)
+        .size_full().raw_html(false).selectable(true).scrollable(true);
       return v_flex().flex_1().min_h(0).w_full().p(12)
-        .child(div().flex_1().min_h(0).w_full()
-          .child(TextView.markdown(`files-markdown-${JSON.stringify([this.on, this.root, this.file])}`, text)
-            .size_full().raw_html(false).selectable(true).scrollable(true)))
+        .child(div().flex_1().min_h(0).w_full().child(this.find.highlight(view, text, t)))
         .when(truncated, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child("Markdown preview truncated")));
     }
     if (this.code) {
@@ -370,7 +384,13 @@ export default class Files extends View {
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
       const target = under(this.root, path), mark = this.marks[target];
       out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
+        .on_click((_e, cx) => {
+          if (entry.dir) this.toggle(path, cx);
+          else {
+            this.show(path, cx);
+            this.handle.focus();
+          }
+        })
         .when(canOpenExplorer(target, this.on), row => row.on_mouse_down("right", (_event, cx) => {
           cx.stop_propagation();
           explorerMenu(target, entry.dir ? "folder" : "file");
@@ -389,7 +409,9 @@ export default class Files extends View {
     else this.refreshIfDue(cx);
     const t = theme();
     const bare = props()?.bare === true;
-    return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+    const findLabel = this.find.open ? "Close find (Esc)" : this.preview ? "Find in preview (Ctrl+F)" : "Find in file (Ctrl+F)";
+    const panel = v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      .track_focus(this.handle)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
@@ -397,18 +419,27 @@ export default class Files extends View {
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
-        .when(Boolean(this.code) && !this.preview, el => el.child(headerAction("files-toggle-wrap", "Wrap", t, (_e, cx) => this.toggleWrap(cx), this.wrap)
-          .tooltip(this.wrap ? "Turn off word wrap" : "Turn on word wrap")))
-        .when(Boolean(this.markdown), el => el.child(headerAction("files-toggle-preview", this.preview ? "Source" : "Preview", t, (_e, cx) => {
-          this.preview = !this.preview;
-          cx.notify();
-        })))
+        .when(Boolean(this.code), el => el.child(headerAction("files-find", "workspace-chrome/search",
+          findLabel, t, (_e, cx) => this.find.toggle(cx), this.find.open)))
+        .when(Boolean(this.code) && !this.preview, el => el.child(headerAction("files-toggle-wrap", "changes-readable/word-wrap",
+          this.wrap ? "Turn off word wrap" : "Turn on word wrap", t, (_e, cx) => this.toggleWrap(cx), this.wrap)))
+        .when(Boolean(this.markdown), el => el.child(headerAction("files-toggle-preview",
+          this.preview ? "files/file" : "workspace-chrome/file-text", this.preview ? "Show source" : "Markdown preview", t,
+          (_e, cx) => {
+            this.preview = !this.preview;
+            this.updateFindTarget();
+            if (!this.find.open) this.handle.focus();
+            cx.notify();
+          })))
         .when(!this.file && Boolean(this.entries.get("")?.some(entry => entry.dir)), el => el.child(h_flex().flex_none().items_center()
-          .child(headerAction("files-expand-all", this.expansion ? "Expanding…" : "Expand All", t, (_e, cx) => this.expandAll(cx)))
-          .child(headerAction("files-collapse-all", "Collapse All", t, (_e, cx) => this.collapseAll(cx))))))
+          .child(headerAction("files-expand-all", this.expansion ? "workspace-chrome/spinner" : "files-explorer/expand-all",
+            this.expansion ? "Expanding folders…" : "Expand all folders", t, (_e, cx) => this.expandAll(cx), false, Boolean(this.expansion)))
+          .child(headerAction("files-collapse-all", "files-explorer/collapse-all", "Collapse all folders", t, (_e, cx) => this.collapseAll(cx))))))
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.truncated.size > 0, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
+      .when(this.find.open, el => el.child(this.find.render("files-find-bar", t)))
       .when(Boolean(this.file), el => el.child(this.fileBody(t)));
+    return this.find.bind(panel, cx => this.find.show(cx));
   }
 }

@@ -17,7 +17,9 @@
 - Herdr Core 重建终端后，上次仍打开且能按 ID 恢复的会话留在 Agents 原分组中。受影响的 Space 先新建一个普通 PowerShell 标签，再关闭本次重建的旧 PowerShell 窗格。点击 Resume 才在原 Space 打开会话。Idle 或 Done 的本机 Codex 会话可用 Close and archive。入口位于顶部单终端标签的右键菜单和 Agents 卡片。
 - Session history 居中打开 680 × 478 px 搜索框。本机 Windows Codex 显示当前账户的分页历史，每页最多 50 条。默认选中 `CWD`，只看从所选 Space 的起始目录启动的会话。目录属于 Git 仓库时可选 `Repo`，查看同一仓库内的会话，包括关联的 worktree。`All` 不限目录，没有目录上下文时范围栏只显示 `All`。状态默认选中 `Active`，只显示未归档的会话，切到 `Archived` 可查看归档。可按标题、目录或 ID 搜索，按开始或最近更新时间排序。每行的「⋯」菜单可以归档或取消归档，归档成功后可撤销。点击已归档会话可确认取消归档并继续。Claude Code、Pi 和远端 Agent 使用原生会话选择。
 - Files 和 Changes 的标题栏都有 Expand All 和 Collapse All。Files 批量展开普通目录，目录链接可逐个展开。Changes 按目录树显示 Git 改动，目录默认展开。上下拖动列表和预览之间的分隔线可调整两块区域的高度。两个面板都可直接预览 PNG、JPEG、WebP、GIF 和 BMP（最多 5 MiB）。图片预览支持滚轮和 `−`、`+` 缩放，放大后可以拖动，点击百分比可恢复适应面板。Changes 还支持查看 diff、切换换行、预览 Markdown 和提交改动。搜索框和提交框可用右键粘贴。
-- Files 打开 Markdown 后，可在标题栏用 Preview 和 Source 切换渲染预览与原始内容。打开原始内容时，可用同一行的 Wrap 切换自动换行。
+- Files 打开 Markdown 后，可用标题栏图标切换渲染预览和原始内容。Files 源码和 Changes diff 都可用换行图标切换自动换行。工具栏图标有悬停说明。
+- 打开文本文件后，按 `Ctrl+F` 或点击放大镜可在当前视图查找。`Enter` 选择下一处，`Shift+Enter` 选择上一处。再次点击放大镜或按 `Esc` 关闭查找栏。Markdown Preview 保持渲染模式，按 Markdown 源码匹配，并在对应的可见文字上高亮。Herdr App 0.1.20 的预览组件无法将屏幕外的匹配项自动滚入视野。
+- Changes 的 diff 保留红绿底色、Git 行号和 `@@` 分块头，可拖选多行并用 `Ctrl+C` 复制。
 - Windows 上从 Spaces 打开保存的起始目录。从 Files 打开目录或选中文件。从 Changes 选中文件，若已删除则打开最近还存在的父目录。
 - 终端左键拖动释放时补做复制检查。右键菜单提供 Copy 和 Paste，保留原有终端控制。
 
@@ -39,6 +41,6 @@ Explorer 只用于本机可识别的 Windows 路径。终端应用捕获鼠标�
 
 - 自定义模块通过 `herdr-app check`。切换到 `herdr-readable` 后正常渲染，悬停活动标签时主体和两侧圆角同步变色。
 - 能搜索多页和已归档的 Codex 会话，切换两种时间排序，并按选中的会话 ID 打开。
-- 长 diff 行换行时行号、文字和底色对齐，Markdown 能开预览。
+- 长 diff 行可切换换行，能跨行拖选并复制。Files 和 Changes 可用 `Ctrl+F` 查找当前文本，并在 Markdown 预览中原地高亮。
 - Windows 终端选区释放后可从剪贴板取出文字，右键 Copy 和 Paste 可用。
 - Spaces 默认目录在仓库外、终端位于仓库子目录时，菜单仍打开仓库根。Files 文件被选中，Changes 已删除文件定位到仍存在的父目录。
