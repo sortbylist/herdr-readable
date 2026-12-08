@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { Button, h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { closeOverlay, notify, openOverlay, run, settings, shared, setShared, spaces, window } from "herdr";
+import { closeOverlay, exec, notify, openOverlay, run, settings, shared, setShared, spaces, window } from "herdr";
 
 const MOD = "sheet-tabs-readable";
 const STORE = "t3-actions.actions";
@@ -15,6 +15,17 @@ const ROW_HEIGHT = 30;
 const MENU_HEIGHT = 300;
 const MENU_WIDTH = 250;
 const stopPress = (_event, cx) => cx.stop_propagation();
+let nativeShell;
+// PowerShell 7 when installed; Windows PowerShell runs commands only with a process-scoped bypass.
+function preferredShell() {
+  nativeShell ??= exec("pwsh.exe", ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "exit 0"], { timeout: 2000 })
+    .then(result => result.code === 0 ? "pwsh.exe" : "powershell.exe", () => "powershell.exe");
+  return nativeShell;
+}
+
+function runActionSafely(action, source) {
+  runAction(action, source).catch(error => notify({ level: "error", title: "Action failed", body: String(error) }));
+}
 const chromeIcon = name => svg(`mods/workspace-chrome/${name}.svg`).size(14).flex_none();
 const glyph = name => ICONS.get(name) ? chromeIcon(ICONS.get(name)) : svg(`mods/${MOD}/action-play.svg`).size(14).flex_none();
 
@@ -36,13 +47,14 @@ function openActions(actionScreen, source, id, bounds) {
     props: { actionScreen, source, ...(id ? { id } : {}) } });
 }
 
-function runAction(action, source) {
+async function runAction(action, source) {
   const space = spaces().find(candidate => candidate.active);
   if (space?.id !== source.space || !space.tabs.some(tab => tab.active && tab.id === source.tab)) {
     notify({ level: "warning", title: "The active tab changed", body: "Open Actions from the tab where you want to run the command." });
     return;
   }
   const nativeWindows = !space.machine && !settings().wsl && window()?.platform === "windows";
+  const interpreter = nativeWindows ? await preferredShell() : null;
   const override = action.cwd?.trim();
   let folder = override;
   if (!override || !/^(?:\/|\\\\|[A-Za-z]:[/\\])/.test(override)) {
@@ -53,7 +65,7 @@ function runAction(action, source) {
     folder = override ? `${space.folder.replace(/[/\\]+$/, "")}/${override}` : space.folder;
   }
   const argv = nativeWindows
-    ? ["powershell.exe", "-NoLogo", "-NoProfile", "-Command", action.command]
+    ? [interpreter, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", action.command]
     : ["sh", "-c", action.command];
   run("terminal.open", { argv, name: action.name, place: action.place ?? "tab", ...(folder ? { folder } : {}) });
   const key = actionStore(space.id);
@@ -71,7 +83,7 @@ export function actionControl(view, t, space, tab, compact) {
   const action = list.find(item => item.id === last) ?? list[0];
   const source = { space: space.id, tab };
   const primary = button(t, "action-primary", action ? `Run ${action.name}` : "Add action",
-    () => action ? runAction(action, source) : openActions("edit", source))
+    () => action ? runActionSafely(action, source) : openActions("edit", source))
     .when(compact, el => el.w(28).px(0))
     .child(action ? glyph(action.icon) : chromeIcon("plus"))
     .when(!compact, el => el.child(div().max_w(80).min_w(0).truncate().child(action?.name ?? "Add action")))
@@ -136,7 +148,7 @@ export class ActionOverlay {
     const { list } = actionState(this.store);
     const pick = action => {
       this.close();
-      runAction(action, this.options.source);
+      runActionSafely(action, this.options.source);
     };
     const item = (id, label, icon, click) => h_flex().id(id).h(ROW_HEIGHT).px(7).gap(7).items_center().flex_none().rounded(5)
       .cursor_pointer().role("button").accessibility_label(label).hover(style => style.bg(t.hover)).on_click(click)

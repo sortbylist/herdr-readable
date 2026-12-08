@@ -107,7 +107,7 @@ export class AgentList {
 
   entries() {
     const live = agents();
-    return [...live, ...this.recovery.entries()];
+    return [...live, ...this.recovery.entries(live)];
   }
 
   recentCompletions(list, now, cx) {
@@ -276,7 +276,7 @@ export class AgentList {
     return v_flex().id(`agent-${a.address}`).mb(3).px(8).py(6).gap(3).rounded(7).flex_none().min_w(0)
       .bg(a.focused ? t.selected : t.raised)
       .hover(s => s.bg(t.hover)).cursor_pointer()
-      .tooltip([a.resume && "Click to resume", a.space_name, title, branch, machine].filter(Boolean).join(" · "))
+      .tooltip([a.resuming ? "Resuming…" : a.resume && "Click to resume", a.space_name, title, branch, machine].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -288,7 +288,7 @@ export class AgentList {
           .when(members.length > 0 && !forced, icon => icon.on_click(toggle)))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(a.space_name))
         .child(div().flex_none().text_size(11).text_color(t.dim)
-          .child(a.resume ? "Resume" : duration))
+          .child(a.resuming ? "Resuming…" : a.resume ? "Resume" : duration))
         .child(mark(t, a.viewedDone ? null : a.status, true, Boolean(a.resume))))
       .child(div().min_w(0).max_h(36).overflow_hidden().whitespace_normal().line_height("18px")
         .font_medium().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title))
@@ -370,7 +370,7 @@ export class AgentList {
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
     if (rail) return ordered.map(({ agent: a }) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
       .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .tooltip(`${a.resume ? "Click to resume · " : ""}${a.space_name} · ${a.tab_name}`).on_click((_e, cx) => this.select(a, cx))
+      .tooltip(`${a.resuming ? "Resuming… · " : a.resume ? "Click to resume · " : ""}${a.space_name} · ${a.tab_name}`).on_click((_e, cx) => this.select(a, cx))
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t, a.resume?.agent)))
       .child(mark(t, a.viewedDone ? null : a.status, true, Boolean(a.resume)))));
 
