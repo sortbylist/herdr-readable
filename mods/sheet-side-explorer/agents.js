@@ -9,6 +9,7 @@ const urgency = status => rank[status] ?? 0;
 const sections = { blocked: "Needs you", done: "Done", working: "Working", idle: "Idle" };
 const RECENT_DONE_MS = 3 * 60 * 1000;
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
+const resumeHint = agent => agent.opening ? "Opening…" : agent.resume ? "Click to resume" : null;
 
 // Keep the same title rules as the shipped Agents list.
 const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
@@ -105,9 +106,8 @@ export class AgentList {
     if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
   }
 
-  entries() {
-    const live = agents();
-    return [...live, ...this.recovery.entries(live)];
+  entries(all = terminals()) {
+    return this.recovery.entries(agents(), all);
   }
 
   recentCompletions(list, now, cx) {
@@ -275,8 +275,8 @@ export class AgentList {
           }).child(svg("mods/workspace-chrome/archive.svg").size(14))));
     return v_flex().id(`agent-${a.address}`).mb(3).px(8).py(6).gap(3).rounded(7).flex_none().min_w(0)
       .bg(a.focused ? t.selected : t.raised)
-      .hover(s => s.bg(t.hover)).cursor_pointer()
-      .tooltip([a.resuming ? "Resuming…" : a.resume && "Click to resume", a.space_name, title, branch, machine].filter(Boolean).join(" · "))
+      .when(!a.opening, el => el.hover(s => s.bg(t.hover)).cursor_pointer())
+      .tooltip([resumeHint(a), a.space_name, title, branch, machine].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -288,7 +288,7 @@ export class AgentList {
           .when(members.length > 0 && !forced, icon => icon.on_click(toggle)))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(a.space_name))
         .child(div().flex_none().text_size(11).text_color(t.dim)
-          .child(a.resuming ? "Resuming…" : a.resume ? "Resume" : duration))
+          .child(a.opening ? "Opening…" : a.resume ? "Resume" : duration))
         .child(mark(t, a.viewedDone ? null : a.status, true, Boolean(a.resume))))
       .child(div().min_w(0).max_h(36).overflow_hidden().whitespace_normal().line_height("18px")
         .font_medium().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title))
@@ -299,6 +299,7 @@ export class AgentList {
   }
 
   select(agent, cx) {
+    if (agent.opening) return;
     if (agent.resume) this.recovery.open(agent, cx);
     else run("pane.focus", { pane: agent.pane });
   }
@@ -319,7 +320,7 @@ export class AgentList {
   rows(t, rail, cx) {
     const all = terminals();
     if (this.persist) this.restorePins(all);
-    const entries = this.entries();
+    const entries = this.entries(all);
     const now = Date.now();
     this.track(entries.filter(agent => !agent.resume), now);
     const list = this.recentCompletions(entries, now, cx).map(agent => {
@@ -370,7 +371,7 @@ export class AgentList {
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
     if (rail) return ordered.map(({ agent: a }) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
       .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .tooltip(`${a.resuming ? "Resuming… · " : a.resume ? "Click to resume · " : ""}${a.space_name} · ${a.tab_name}`).on_click((_e, cx) => this.select(a, cx))
+      .tooltip([resumeHint(a), a.space_name, a.tab_name].filter(Boolean).join(" · ")).on_click((_e, cx) => this.select(a, cx))
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t, a.resume?.agent)))
       .child(mark(t, a.viewedDone ? null : a.status, true, Boolean(a.resume)))));
 

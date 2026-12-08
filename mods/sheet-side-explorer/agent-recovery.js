@@ -1,10 +1,18 @@
-import { agents, appHome, exec, machines, notify, panes, run, setShared, shared, spaces, window } from "herdr";
+import { agents, appHome, exec, machines, notify, panes, run, setShared, shared, spaces, terminals, window } from "herdr";
 
 const storageKey = "agents.recoveryDisplay";
 const RECOVERY_VIEW = "herdr-readable.terminal-recovery";
 const localAddress = address => /^t[0-9a-z]+$/.test(address ?? "");
 const ready = () => machines().some(machine => !machine.name && machine.layout === "ready");
 const supported = new Map([["codex", "codex"], ["claude", "claude"], ["claude-code", "claude"]]);
+const powershellCommand = argv => `& ${argv.map(arg => `'${arg.replaceAll("'", "''")}'`).join(" ")}`;
+
+function matchesLaunch(terminal, request) {
+  const argv = terminal.argv ?? [];
+  return JSON.stringify(argv) === request.argv ||
+    (argv.length === 4 && /(?:^|[\\/])pwsh\.exe$/i.test(argv[0]) &&
+      argv[1] === "-NoExit" && argv[2] === "-Command" && argv[3] === request.command);
+}
 
 export class AgentRecovery {
   constructor(cx, persist) {
@@ -20,6 +28,8 @@ export class AgentRecovery {
 
   sync(cx) {
     if (window()?.platform !== "windows" || !ready()) return;
+    const live = agents();
+    if (this.finishOpenings(live)) cx.notify();
     const peers = panes().filter(pane => localAddress(pane.terminal));
     const addresses = new Set(peers.map(pane => pane.terminal));
     const displayed = new Set([...addresses, ...this.sessions.map(session => session.terminal)]);
@@ -29,7 +39,7 @@ export class AgentRecovery {
         if (!displayed.has(address)) delete this.display[address];
       }
     }
-    for (const agent of agents()) {
+    for (const agent of live) {
       const kind = supported.get(agent.app ?? agent.program?.key);
       if (!kind || !addresses.has(agent.address)) continue;
       const { title, status, pinned, since, seq, program } = agent;
@@ -65,6 +75,7 @@ export class AgentRecovery {
         if (this.runtime !== runtime) {
           this.runtime = runtime;
           this.cleanupTabs.clear();
+          for (const request of this.opening.values()) request.terminal = null;
         }
         const changed = result.stdout !== this.lastResult;
         if (changed) {
@@ -72,16 +83,15 @@ export class AgentRecovery {
           this.sessions = pending.filter(session => !opened.has(session.key));
           this.lastResult = result.stdout;
         }
-        const visible = new Set(agents().map(agent => agent.address));
         for (const { key, terminal } of open) {
           const request = this.opening.get(key);
           if (!request) continue;
           if (request.terminal !== terminal && request.pinned) run("terminal.pin", { terminal, pinned: true });
           request.terminal = terminal;
-          if (visible.has(terminal)) this.opening.delete(key);
         }
+        const finished = this.finishOpenings(agents());
         this.scanned = true;
-        if (changed) cx.notify();
+        if (changed || finished) cx.notify();
         const affected = new Set(this.sessions.filter(session => session.rebuilt).map(session => session.space));
         view = shared(RECOVERY_VIEW);
         if (view && affected.size) setShared(RECOVERY_VIEW, { request: view.request, spaces: [...affected] });
@@ -144,24 +154,36 @@ export class AgentRecovery {
     for (let attempt = 0; attempt < 30 && ready() && panes().some(pane => closing.has(pane.pane)); attempt++) await cx.sleep(100);
   }
 
-  entries(live = agents()) {
-    if ((!this.sessions.length && !this.opening.size) || !ready()) return [];
+  finishOpenings(live) {
+    let finished = false;
+    for (const [key, request] of this.opening) {
+      if (!live.some(agent => agent.address === request.terminal)) continue;
+      this.opening.delete(key);
+      finished = true;
+    }
+    return finished;
+  }
+
+  entries(live, all) {
+    if ((!this.sessions.length && !this.opening.size) || !ready()) return live;
     const locations = new Map(spaces().filter(space => !space.machine).map(space => [space.id, space]));
     const sessions = new Map(this.sessions.map(session => [session.key, session]));
-    for (const [key, request] of this.opening) sessions.set(key, request.session);
-    return [...sessions.values()].flatMap(session => {
+    const hidden = new Set();
+    for (const [key, request] of this.opening) {
+      if (!locations.has(request.session.space)) continue;
+      sessions.set(key, request.session);
+      if (request.terminal) {
+        hidden.add(request.terminal);
+        continue;
+      }
+      const matches = all.filter(terminal => terminal.state === "live" && localAddress(terminal.address) &&
+        !request.existing.has(terminal.address) && terminal.labels?.["herdr.space"] === request.session.space &&
+        matchesLaunch(terminal, request));
+      if (matches.length === 1) hidden.add(matches[0].address);
+    }
+    const savedEntries = [...sessions.values()].flatMap(session => {
       const space = locations.get(session.space);
       if (!space) return [];
-      const request = this.opening.get(session.key);
-      if (request) {
-        if (request.terminal) {
-          if (live.some(agent => agent.address === request.terminal)) return [];
-        } else {
-          const sameName = [...this.opening.values()].filter(other => other.session.space === space.id && other.name === request.name);
-          if (sameName.length === 1 && live.some(agent => agent.space === space.id && !request.tabs.has(agent.tab)
-            && agent.tab_name === request.name && supported.get(agent.app ?? agent.program?.key) === session.agent)) return [];
-        }
-      }
       const tab = space.tabs.find(tab => tab.id === session.tab);
       const saved = this.display[session.terminal];
       const display = saved?.kind === session.agent ? saved : {};
@@ -173,25 +195,27 @@ export class AgentRecovery {
         status: display.status ?? session.status ?? "idle", since: display.since ?? session.since,
         pinned: display.pinned ?? session.pinned ?? false, seq: display.seq ?? 0,
         program: display.program ?? { name },
-        resume: session, resumeName, resuming: Boolean(request),
+        resume: session, resumeName, opening: this.opening.has(session.key),
       }];
     });
+    return [...live.filter(agent => !hidden.has(agent.address)), ...savedEntries];
   }
 
   open(agent, cx) {
     const session = agent.resume;
+    if (this.opening.has(session.key) || !ready() || !this.sessions.some(saved => saved.key === session.key)) return;
+    if (!spaces().some(space => !space.machine && space.id === session.space)) return;
     if (!session.folderAvailable) {
       notify({ level: "warning", title: "The original working folder is unavailable", body: session.folder });
       return;
     }
-    if (!this.entries().some(entry => entry.resume.key === session.key) || this.opening.has(session.key)) return;
-    const space = spaces().find(space => space.id === agent.space);
-    if (!space) return;
-    const request = { session, pinned: agent.pinned, name: agent.resumeName ?? titleFor(agent),
-      tabs: new Set(space.tabs.map(tab => tab.id)) };
+    const request = {
+      session, pinned: agent.pinned, argv: JSON.stringify(session.argv), command: powershellCommand(session.argv),
+      existing: new Set(terminals().map(terminal => terminal.address)),
+    };
     this.opening.set(session.key, request);
     try {
-      run("tab.new", { space: agent.space, name: request.name, folder: session.folder, argv: session.argv });
+      run("tab.new", { space: session.space, name: agent.resumeName ?? titleFor(agent), folder: session.folder, argv: session.argv });
     } catch (error) {
       this.opening.delete(session.key);
       notify({ level: "error", title: "Could not resume the conversation", body: error.message });
@@ -202,6 +226,9 @@ export class AgentRecovery {
       if (this.opening.get(session.key) !== request) return;
       this.opening.delete(session.key);
       this.lastModel = null;
+      if (this.sessions.some(saved => saved.key === session.key)) {
+        notify({ level: "warning", title: "Could not confirm the resumed conversation", body: "Use Resume to try again." });
+      }
       cx.notify();
     });
   }
