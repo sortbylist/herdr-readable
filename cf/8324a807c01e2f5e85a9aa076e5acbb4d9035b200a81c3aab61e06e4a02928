@@ -1,0 +1,40 @@
+recovery/scripts/codex-locks.ps1
+  s_feb134b494dd29::t_d75a7fef41fc72 106-107
+mods/sheet-tabs-readable/actions.js
+  s_feb134b494dd29::t_15673d1c2123fd 21,25-28,86,151
+  s_feb134b494dd29::t_bba97534143fdc 3,18-20,22-24,50,57,68
+mods/sheet-side-explorer/agents.js
+  s_feb134b494dd29::t_fa9e467eec96d1 110,279,291,373
+mods/agent-session-history/codex-history.cjs
+  s_feb134b494dd29::t_d75a7fef41fc72 2,67,71-75,77-92,177
+  s_feb134b494dd29::t_6f94066d484dfd 76
+README.md
+  s_feb134b494dd29::t_bba97534143fdc 38
+mods/sheet-side-explorer/explorer-actions.js
+  s_feb134b494dd29::t_bba97534143fdc 1-2,7
+mods/sheet-side-explorer/agent-recovery.js
+  s_feb134b494dd29::t_fa9e467eec96d1 79-80,147-148,150-152,155-156,164,176,188-191,194
+  s_feb134b494dd29::t_41a575cb56331b 26,75,81,157-163
+mods/sheet-side-explorer/powershell.js
+  s_feb134b494dd29::t_bba97534143fdc 1-11
+mods/explorer-menu/actions.js
+  s_feb134b494dd29::t_bba97534143fdc 6-14
+mods/sheet-side-explorer/new-space.js
+  s_feb134b494dd29::t_bba97534143fdc 3-4,30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "cf8324a807c01e2f5e85a9aa076e5acbb4d9035b200a81c3aab61e06e4a02928",
+  "prompts": {},
+  "sessions": {
+    "s_feb134b494dd29": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25345-d296-7161-8e66-7421b92963c2",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
