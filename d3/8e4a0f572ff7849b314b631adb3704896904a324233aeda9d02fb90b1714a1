@@ -1,0 +1,28 @@
+NOTICE
+  h_8840b89db0204b 3,17-18
+layouts/herdr-readable.json
+  h_8840b89db0204b 4
+mods/desktop-toast/LICENSE-APACHE
+  h_8840b89db0204b 1-201
+mods/desktop-toast/README.md
+  h_8840b89db0204b 1-37
+mods/desktop-toast/jsconfig.json
+  h_8840b89db0204b 1-32
+mods/desktop-toast/main.js
+  h_8840b89db0204b 1-99
+mods/desktop-toast/mod.json
+  h_8840b89db0204b 1
+mods/desktop-toast/notify.ps1
+  h_8840b89db0204b 1-254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d38e4a0f572ff7849b314b631adb3704896904a324233aeda9d02fb90b1714a1",
+  "prompts": {},
+  "humans": {
+    "h_8840b89db0204b": {
+      "author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
