@@ -21,11 +21,11 @@
 - 打开文本文件后，按 `Ctrl+F` 或点击放大镜可在当前视图查找。`Enter` 选择下一处，`Shift+Enter` 选择上一处。再次点击放大镜或按 `Esc` 关闭查找栏。Markdown Preview 保持渲染模式，按 Markdown 源码匹配，并在对应的可见文字上高亮。Herdr App 0.1.20 的预览组件无法将屏幕外的匹配项自动滚入视野。
 - Changes 的 diff 保留红绿底色、Git 行号和 `@@` 分块头，可拖选多行并用 `Ctrl+C` 复制。
 - Windows 上从 Spaces 打开保存的起始目录。从 Files 打开目录或选中文件。从 Changes 选中文件，若已删除则打开最近还存在的父目录。
-- 终端左键拖动释放时补做复制检查。右键菜单提供 Copy 和 Paste，保留原有终端控制。
+- 启用 Herdr 的 `copy_on_select` 时，终端拖选后松开鼠标即复制，在同一窗口的面板外松开也有效。右键菜单提供 Copy 和 Paste。
 
 ## Built from
 
-`layouts/herdr-readable.json` 基于 Herdr App 的 `main` 布局。根节点左右分栏，左侧 `sheet-side-explorer` 以 `part` 区分顶部、Spaces、Agents、底栏，`agent-session-history` 同时提供常驻按钮和 picker 浮层。右侧 `sheet-tabs-readable` 基于 `sheet-tabs`，统一绘制活动标签主体和两侧圆角的悬停颜色。终端继续使用 `sheet-pane`，`files-explorer` 和 `changes-readable` 用 `bare` 放在侧栏堆叠中。底部 `terminal-copy-release` 监听窗口选区事件，布局根的 `terminal_menu` 指向 `terminal-clipboard-menu`。Files 和 Changes 共用 `explorer-menu` 浮层和 PowerShell 启动器。
+`layouts/herdr-readable.json` 基于 Herdr App 的 `main` 布局。根节点左右分栏，左侧 `sheet-side-explorer` 以 `part` 区分顶部、Spaces、Agents、底栏，`agent-session-history` 同时提供常驻按钮和 picker 浮层。右侧 `sheet-tabs-readable` 基于 `sheet-tabs`，统一绘制活动标签主体和两侧圆角的悬停颜色。终端继续使用 `sheet-pane`，`files-explorer` 和 `changes-readable` 用 `bare` 放在侧栏堆叠中。布局根的 `terminal_menu` 指向 `terminal-clipboard-menu`。Files 和 Changes 共用 `explorer-menu` 浮层和 PowerShell 启动器。
 
 模块通过 `exec` 执行 Git，按需执行 Windows PowerShell 或 `sh` 列目录。Files 和 Changes 通过 `readTextFile` 读取用户工作目录内的文件，通过 `watchFolder` 观察改动。侧栏通过 `hc` 查询机器、终端或更新置顶标签。打开历史面板时经 Node.js 启动本机 `codex app-server`，用 stdio 的 `thread/list` 读取历史元数据，并用 `thread/archive` 和 `thread/unarchive` 更新归档状态。列表会检查原始工作目录是否存在。Explorer 启动器调用本机 Windows Shell 打开目录或选中文件。模块源码没有独立的网络请求。
 

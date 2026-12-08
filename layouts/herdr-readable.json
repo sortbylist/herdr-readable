@@ -438,14 +438,6 @@
             }
           ],
           "resizable": false
-        },
-        {
-          "id": "work-bottom",
-              "type": "block",
-              "content": { "mod": "terminal-copy-release" },
-          "size": {
-            "px": 8
-          }
         }
       ],
       "resizable": false
