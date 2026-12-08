@@ -103,7 +103,8 @@ function Get-HerdrCodexSessionFile([string] $CodexHome, [string] $Session) {
         try { $meta = Get-Content -LiteralPath $file.FullName -TotalCount 1 | ConvertFrom-Json }
         catch { continue }
         if ($meta.type -eq 'session_meta' -and $meta.payload.id -eq $Session -and
-            $meta.payload.source -eq 'cli' -and $meta.payload.thread_source -in @($null, 'user') -and
+            $meta.payload.source -is [string] -and $meta.payload.source -notin @('subAgent', 'unknown') -and
+            $meta.payload.thread_source -in @($null, 'user') -and
             $meta.payload.cwd -and [IO.Path]::IsPathFullyQualified($meta.payload.cwd)) {
             return @{ folder = $meta.payload.cwd; file = $file.FullName }
         }

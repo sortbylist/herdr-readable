@@ -1,5 +1,5 @@
 const { execFile, spawn, spawnSync } = require("node:child_process");
-const { realpathSync, statSync } = require("node:fs");
+const { createReadStream, realpathSync, statSync } = require("node:fs");
 const { isAbsolute, join, resolve, sep } = require("node:path");
 const { createInterface } = require("node:readline");
 const { promisify } = require("node:util");
@@ -64,7 +64,30 @@ function send(message) {
 function list(cursor) {
   send({ id: 2, method: "thread/list", params: {
     limit: 50, sortKey: "updated_at", modelProviders: [], currentAccountOnly: true, archived, cursor,
+    sourceKinds: ["cli", "vscode", "exec", "appServer", "unknown"],
   } });
+}
+
+function firstLine(path) {
+  return new Promise((resolve, reject) => {
+    const stream = createReadStream(path, { encoding: "utf8" });
+    const lines = createInterface({ input: stream });
+    lines.once("line", line => { lines.close(); stream.destroy(); resolve(line); });
+    lines.once("close", () => resolve(""));
+    lines.once("error", reject);
+    stream.once("error", reject);
+  });
+}
+
+async function userThread(thread) {
+  if (thread.threadSource && thread.threadSource !== "user") return false;
+  if (typeof thread.path !== "string") return true;
+  try {
+    const meta = JSON.parse(await firstLine(thread.path));
+    return meta.payload?.thread_source == null || meta.payload.thread_source === "user";
+  } catch {
+    return true;
+  }
 }
 
 function finish(output) {
@@ -151,6 +174,7 @@ replies.on("line", async line => {
     } else if (response.id === 2 && Array.isArray(response.result?.data)) {
       for (const thread of response.result.data) {
         if (typeof thread.id !== "string") continue;
+        if (!(await userThread(thread))) continue;
         sessions.set(thread.id, {
           id: thread.id, cwd: thread.cwd,
           createdAt: thread.createdAt, updatedAt: thread.updatedAt,

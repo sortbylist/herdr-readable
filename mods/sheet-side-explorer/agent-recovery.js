@@ -23,6 +23,7 @@ export class AgentRecovery {
     const peers = panes().filter(pane => localAddress(pane.terminal));
     const addresses = new Set(peers.map(pane => pane.terminal));
     const displayed = new Set([...addresses, ...this.sessions.map(session => session.terminal)]);
+    for (const request of this.opening.values()) displayed.add(request.session.terminal);
     if (this.scanned) {
       for (const address of Object.keys(this.display)) {
         if (!displayed.has(address)) delete this.display[address];
@@ -71,11 +72,13 @@ export class AgentRecovery {
           this.sessions = pending.filter(session => !opened.has(session.key));
           this.lastResult = result.stdout;
         }
+        const visible = new Set(agents().map(agent => agent.address));
         for (const { key, terminal } of open) {
           const request = this.opening.get(key);
           if (!request) continue;
-          this.opening.delete(key);
-          if (request.pinned) run("terminal.pin", { terminal, pinned: true });
+          if (request.terminal !== terminal && request.pinned) run("terminal.pin", { terminal, pinned: true });
+          request.terminal = terminal;
+          if (visible.has(terminal)) this.opening.delete(key);
         }
         this.scanned = true;
         if (changed) cx.notify();
@@ -141,13 +144,24 @@ export class AgentRecovery {
     for (let attempt = 0; attempt < 30 && ready() && panes().some(pane => closing.has(pane.pane)); attempt++) await cx.sleep(100);
   }
 
-  entries() {
-    if (!this.sessions.length || !ready()) return [];
+  entries(live = agents()) {
+    if ((!this.sessions.length && !this.opening.size) || !ready()) return [];
     const locations = new Map(spaces().filter(space => !space.machine).map(space => [space.id, space]));
-    return this.sessions.flatMap(session => {
-      if (this.opening.has(session.key)) return [];
+    const sessions = new Map(this.sessions.map(session => [session.key, session]));
+    for (const [key, request] of this.opening) sessions.set(key, request.session);
+    return [...sessions.values()].flatMap(session => {
       const space = locations.get(session.space);
       if (!space) return [];
+      const request = this.opening.get(session.key);
+      if (request) {
+        if (request.terminal) {
+          if (live.some(agent => agent.address === request.terminal)) return [];
+        } else {
+          const sameName = [...this.opening.values()].filter(other => other.session.space === space.id && other.name === request.name);
+          if (sameName.length === 1 && live.some(agent => agent.space === space.id && !request.tabs.has(agent.tab)
+            && agent.tab_name === request.name && supported.get(agent.app ?? agent.program?.key) === session.agent)) return [];
+        }
+      }
       const tab = space.tabs.find(tab => tab.id === session.tab);
       const saved = this.display[session.terminal];
       const display = saved?.kind === session.agent ? saved : {};
@@ -159,7 +173,7 @@ export class AgentRecovery {
         status: display.status ?? session.status ?? "idle", since: display.since ?? session.since,
         pinned: display.pinned ?? session.pinned ?? false, seq: display.seq ?? 0,
         program: display.program ?? { name },
-        resume: session, resumeName,
+        resume: session, resumeName, resuming: Boolean(request),
       }];
     });
   }
@@ -171,10 +185,13 @@ export class AgentRecovery {
       return;
     }
     if (!this.entries().some(entry => entry.resume.key === session.key) || this.opening.has(session.key)) return;
-    const request = { pinned: agent.pinned };
+    const space = spaces().find(space => space.id === agent.space);
+    if (!space) return;
+    const request = { session, pinned: agent.pinned, name: agent.resumeName ?? titleFor(agent),
+      tabs: new Set(space.tabs.map(tab => tab.id)) };
     this.opening.set(session.key, request);
     try {
-      run("tab.new", { space: agent.space, name: agent.resumeName ?? titleFor(agent), folder: session.folder, argv: session.argv });
+      run("tab.new", { space: agent.space, name: request.name, folder: session.folder, argv: session.argv });
     } catch (error) {
       this.opening.delete(session.key);
       notify({ level: "error", title: "Could not resume the conversation", body: error.message });

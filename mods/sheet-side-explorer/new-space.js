@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { appHome, closeOverlay, exec, focused, home, notify, openOverlay, pickFolder, run, settings, spaces, window } from "herdr";
+import { appHome, closeOverlay, focused, home, notify, openOverlay, pickFolder, run, settings, spaces, window } from "herdr";
+import { runPowerShell } from "./powershell.js";
 
 export function folderName(folder) {
   return folder.replace(/[/\\]+$/, "").split(/[/\\]/).at(-1) || folder;
@@ -26,7 +27,7 @@ export function chooseSpaceFolder(cx, machine = spaces().find(space => space.act
       let folder;
       if (platform === "windows") {
         const script = `${appHome()}/mods/sheet-side-explorer/pick-space-folder.ps1`;
-        const result = await exec("powershell.exe", [
+        const result = await runPowerShell([
           "-NoLogo", "-NoProfile", "-STA", "-File", script, "-InitialFolder", initial,
         ], { timeout: 300000 });
         if (result.code !== 0) throw new Error(result.stderr.trim() || "Windows could not open the folder picker.");
