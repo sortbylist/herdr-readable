@@ -1,6 +1,6 @@
 Herdr Readable contains adaptations of Herdr App 0.1.20.
 Upstream source: https://github.com/herdrdev/herdr-app
-See LICENSE for the upstream Apache License, Version 2.0.
+See mods/desktop-toast/LICENSE-APACHE for the upstream Apache License, Version 2.0.
 
 Modified upstream material:
 
@@ -14,6 +14,8 @@ Modified upstream material:
 - mods/changes-readable adapts the shipped changes module for wrapping,
   Markdown preview, clipboard and Explorer actions.
 - mods/terminal-clipboard-menu adapts the shipped menu for Copy and Paste.
+- mods/desktop-toast adapts the shipped toast for in-app fallback and adds
+  Windows desktop notifications.
 
 The Actions controls and saved action format are adapted from Herdr T3
 (https://github.com/JinJieBeWater/herdr-t3), licensed under Apache-2.0.

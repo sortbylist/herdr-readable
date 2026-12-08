@@ -1,6 +1,7 @@
 {
   "id": "root",
   "terminal_menu": "terminal-clipboard-menu",
+  "toast": "desktop-toast",
   "cloned_from": {
     "name": "main",
     "version": "0.1.20"
