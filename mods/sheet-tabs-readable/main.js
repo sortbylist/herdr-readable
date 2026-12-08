@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, machines, checking, run, openOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
-import { ActionOverlay, actionControl } from "./actions.js";
+import { ActionOverlay, actionControl, warmNativeShell } from "./actions.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -53,6 +53,7 @@ function savedPanels() {
 
 export default class Tabs extends View {
   init(_props, cx) {
+    warmNativeShell();
     const options = props();
     if (options?.actionScreen) {
       this.actionOverlay = new ActionOverlay(options, cx);

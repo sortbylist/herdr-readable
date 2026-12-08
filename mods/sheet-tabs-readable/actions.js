@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { Button, h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, notify, openOverlay, run, settings, shared, setShared, spaces, window } from "herdr";
+import { checking, closeOverlay, exec, notify, openOverlay, run, settings, shared, setShared, spaces, window } from "herdr";
 
 const MOD = "sheet-tabs-readable";
 const STORE = "t3-actions.actions";
@@ -15,16 +15,22 @@ const ROW_HEIGHT = 30;
 const MENU_HEIGHT = 300;
 const MENU_WIDTH = 250;
 const stopPress = (_event, cx) => cx.stop_propagation();
-let nativeShell;
+let nativeShell = "powershell.exe";
+let shellProbed = false;
 // PowerShell 7 when installed; Windows PowerShell runs commands only with a process-scoped bypass.
-function preferredShell() {
-  nativeShell ??= exec("pwsh.exe", ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "exit 0"], { timeout: 2000 })
-    .then(result => result.code === 0 ? "pwsh.exe" : "powershell.exe", () => "powershell.exe");
-  return nativeShell;
+export function warmNativeShell() {
+  if (shellProbed || checking()) return;
+  shellProbed = true;
+  exec("pwsh.exe", ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "exit 0"], { timeout: 2000 })
+    .then(result => { if (result.code === 0) nativeShell = "pwsh.exe"; }, () => {});
 }
 
 function runActionSafely(action, source) {
-  runAction(action, source).catch(error => notify({ level: "error", title: "Action failed", body: String(error) }));
+  try {
+    runAction(action, source);
+  } catch (error) {
+    notify({ level: "error", title: "Action failed", body: String(error) });
+  }
 }
 const chromeIcon = name => svg(`mods/workspace-chrome/${name}.svg`).size(14).flex_none();
 const glyph = name => ICONS.get(name) ? chromeIcon(ICONS.get(name)) : svg(`mods/${MOD}/action-play.svg`).size(14).flex_none();
@@ -47,14 +53,14 @@ function openActions(actionScreen, source, id, bounds) {
     props: { actionScreen, source, ...(id ? { id } : {}) } });
 }
 
-async function runAction(action, source) {
+function runAction(action, source) {
   const space = spaces().find(candidate => candidate.active);
   if (space?.id !== source.space || !space.tabs.some(tab => tab.active && tab.id === source.tab)) {
     notify({ level: "warning", title: "The active tab changed", body: "Open Actions from the tab where you want to run the command." });
     return;
   }
   const nativeWindows = !space.machine && !settings().wsl && window()?.platform === "windows";
-  const interpreter = nativeWindows ? await preferredShell() : null;
+  const interpreter = nativeWindows ? nativeShell : null;
   const override = action.cwd?.trim();
   let folder = override;
   if (!override || !/^(?:\/|\\\\|[A-Za-z]:[/\\])/.test(override)) {
