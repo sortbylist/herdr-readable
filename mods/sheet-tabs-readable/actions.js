@@ -71,7 +71,7 @@ function runAction(action, source) {
     folder = override ? `${space.folder.replace(/[/\\]+$/, "")}/${override}` : space.folder;
   }
   const argv = nativeWindows
-    ? [interpreter, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", action.command]
+    ? [interpreter, "-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", action.command]
     : ["sh", "-c", action.command];
   run("terminal.open", { argv, name: action.name, place: action.place ?? "tab", ...(folder ? { folder } : {}) });
   const key = actionStore(space.id);
