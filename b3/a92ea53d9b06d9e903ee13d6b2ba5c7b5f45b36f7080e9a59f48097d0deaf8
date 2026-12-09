@@ -1,0 +1,31 @@
+mods/sheet-side-explorer/agents.js
+  s_b25287a9d6f1ba::t_cd701c1280f3ca 4,106-117,259-260,280-281,284,289
+mods/sheet-side-explorer/agent-archive.js
+  s_b25287a9d6f1ba::t_941e5ab3bc926d 1,5,7,9-24,26-44,49,63-72,75-77,79-97,102,106-118,121-129,131-139,144-150,153-154
+  s_b25287a9d6f1ba::t_21110792dc9cc6 6
+  s_b25287a9d6f1ba::t_e4739e5eca2566 25,73-74,78
+mods/sheet-side-explorer/main.js
+  s_b25287a9d6f1ba::t_cd701c1280f3ca 3
+README.md
+  s_b25287a9d6f1ba::t_21110792dc9cc6 52
+RECIPE.md
+  s_b25287a9d6f1ba::t_cd701c1280f3ca 17,32
+mods/sheet-side-explorer/menus.js
+  s_b25287a9d6f1ba::t_cd701c1280f3ca 160,162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b3a92ea53d9b06d9e903ee13d6b2ba5c7b5f45b36f7080e9a59f48097d0deaf8",
+  "prompts": {},
+  "sessions": {
+    "s_b25287a9d6f1ba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25996-136e-7010-bfcc-c6621210030c",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
