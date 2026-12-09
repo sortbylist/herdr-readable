@@ -35,7 +35,7 @@
 
 适配基准为 Herdr App 0.1.20 和 Core 0.1.23。复制 `layouts/` 和各 `mods/<name>/`，自带的 Herdr 模块由目标 App 提供。若安装时改模块名，也要更新自引用的浮层名称、资源路径和脚本路径。
 
-Explorer 只用于本机可识别的 Windows 路径。终端应用捕获鼠标时，可用 Herdr 的 Shift 拖动选区。Codex 内联历史依赖本机 `node` 和 `codex`。配套重启恢复需要 PowerShell 7 和已安装、已配置的 Agent。
+Explorer 只用于本机可识别的 Windows 路径。终端应用捕获鼠标时，可用 Herdr 的 Shift 拖动选区。本机 Windows 的内联会话列表使用 `node`。Codex 使用 `codex app-server`，Claude Code 使用安装脚本准备的 Claude Agent SDK，Pi 使用 `PATH` 中 npm 安装的 Pi SDK。配套重启恢复需要 PowerShell 7 和已安装、已配置的 Agent。
 
 ## Done when
 

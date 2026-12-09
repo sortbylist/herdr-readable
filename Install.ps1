@@ -114,6 +114,20 @@ if ($recoveryEnabled) {
 $layoutName = 'herdr-readable.json'
 $mods = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'mods') -Directory
 $recoveryScripts = Get-ChildItem -LiteralPath (Join-Path $recoverySource 'scripts') -Filter '*.ps1' -File
+if (Get-Command claude -CommandType Application,ExternalScript -ErrorAction SilentlyContinue) {
+    $npm = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue
+    if ($npm) {
+        Push-Location -LiteralPath (Join-Path $PSScriptRoot 'mods\agent-session-history')
+        try {
+            & $npm.Source ci --omit=optional --ignore-scripts --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw "Claude Agent SDK installation failed (npm exit $LASTEXITCODE)." }
+        } finally {
+            Pop-Location
+        }
+    } else {
+        Write-Warning 'Claude Code session listing needs Node.js with npm. The terminal picker is still available.'
+    }
+}
 Save-Original $settingsPath 'app\settings.json'
 Save-Original (Join-Path $appDir "layouts\$layoutName") "app\layouts\$layoutName"
 foreach ($mod in $mods) {
