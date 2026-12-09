@@ -30,7 +30,7 @@ function saveState(key, value) {
   const live = new Set(terminals().map(terminalKey));
   const next = {};
   for (const [candidate, entry] of Object.entries(records(stateKey))) {
-    if (live.has(entry.terminal)) next[candidate] = entry;
+    if (candidate !== key && live.has(entry.terminal)) next[candidate] = entry;
   }
   if (value) next[key] = value;
   setShared(stateKey, next);
