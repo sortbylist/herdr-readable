@@ -10,7 +10,7 @@ const pad = value => String(value).padStart(2, "0");
 const rowHeight = 44;
 const visibleRows = 7;
 const pageSize = 50;
-const historyScript = () => `${appHome()}/mods/${mod}/codex-history.cjs`;
+const historyScript = (agent = "codex") => `${appHome()}/mods/${mod}/${agent === "codex" ? "codex-history" : "local-history"}.cjs`;
 const filters = [["active", "Active"], ["archived", "Archived"]];
 const allScope = ["all", "All", "All sessions on this machine"];
 
@@ -85,7 +85,8 @@ export default class AgentSessionHistory extends View {
     this.actionError = "";
     this.sessions = [];
     this.message = "";
-    this.inline = agent?.key === "codex" && !this.target.machine && window()?.platform === "windows";
+    this.inline = Boolean(agent) && !this.target.machine && window()?.platform === "windows";
+    this.listFailed = false;
     const request = this.request = {};
     if (!this.inline) {
       this.handle.focus();
@@ -94,13 +95,14 @@ export default class AgentSessionHistory extends View {
     }
     this.input.focus();
     cx.timer.after(120, () => { if (request === this.request) this.input.focus(); });
-    this.message = "Loading Codex sessions…";
+    this.message = `Loading ${agent.name} sessions…`;
     cx.notify();
     cx.spawn(async cx => {
       try {
-        const result = await exec("node", [historyScript(), "list", this.target.folder ?? ""], { timeout: 28000 });
+        const result = await exec("node", [historyScript(agent.key), agent.key === "codex" ? "list" : agent.key,
+          this.target.folder ?? ""], { timeout: 28000 });
         if (request !== this.request) return;
-        if (result.code !== 0) throw new Error("Could not read Codex sessions");
+        if (result.code !== 0) throw new Error("Could not read sessions");
         const { launcher, sessions, scopes } = JSON.parse(result.stdout);
         this.launcher = launcher;
         this.sessions = sessions;
@@ -113,7 +115,9 @@ export default class AgentSessionHistory extends View {
         this.message = "";
       } catch {
         if (request !== this.request) return;
-        this.message = "Could not load Codex sessions";
+        this.message = `Could not load ${agent.name} sessions`;
+        this.listFailed = true;
+        this.handle.focus();
       }
       this.resetSelection(cx);
     });
@@ -157,7 +161,7 @@ export default class AgentSessionHistory extends View {
     return this.sessions.filter(session => {
       if (this.scope === "cwd" && !session.sameCwd) return false;
       if (this.scope === "repo" && !session.sameRepo) return false;
-      if (session.archived !== (this.filter === "archived")) return false;
+      if (this.agent?.key === "codex" && session.archived !== (this.filter === "archived")) return false;
       if (!words.length) return true;
       const text = `${session.title} ${session.cwd} ${session.id}`.toLowerCase();
       return words.every(word => text.includes(word));
@@ -166,23 +170,33 @@ export default class AgentSessionHistory extends View {
 
   choose(session, cx) {
     if (this.archivePending) return;
-    if (this.inline) {
-      if (!session) return;
-      this.archiveChoice = null;
-      this.sessionMenu = null;
-      this.actionError = "";
-      if (!session.folderAvailable) {
-        this.actionError = "The original working folder is unavailable.";
-        cx.notify();
-      } else if (session.archived) {
-        this.archiveChoice = session;
-        cx.notify();
-      } else {
-        this.resumeCodex(session, cx);
-      }
-    } else if (this.agent) {
-      this.openTerminal(`${this.agent.name} history`, this.target.folder,
+    if (!this.inline || this.listFailed) {
+      if (this.agent) this.openTerminal(`${this.agent.name} history`, this.target.folder,
         [...this.agent.run, resumeOptions.get(this.agent.key)], cx);
+      return;
+    }
+    if (!session) return;
+    this.archiveChoice = null;
+    this.sessionMenu = null;
+    this.actionError = "";
+    if (!session.folderAvailable) {
+      this.actionError = "The original working folder is unavailable.";
+      cx.notify();
+    } else if (session.archived) {
+      this.archiveChoice = session;
+      cx.notify();
+    } else if (this.agent.key === "codex") {
+      this.resumeCodex(session, cx);
+    } else {
+      const argv = [...this.agent.run];
+      if (this.agent.key === "pi") {
+        argv.push("--session", session.path);
+      } else {
+        const launcher = argv.findIndex(arg => /[\\/]herdr-session-recovery[\\/]launch-agent\.ps1$/i.test(arg));
+        if (launcher >= 0 && !argv.includes("-UserResume")) argv.splice(launcher + 1, 0, "-UserResume");
+        argv.push("--resume", session.id);
+      }
+      this.openTerminal(session.title, session.cwd, argv, cx);
     }
   }
 
@@ -258,6 +272,7 @@ export default class AgentSessionHistory extends View {
 
   renderPicker(t) {
     const rows = this.rows();
+    const canArchive = this.agent?.key === "codex";
     const pageCount = Math.ceil(rows.length / pageSize);
     const start = this.page * pageSize;
     const pageRows = rows.slice(start, start + pageSize);
@@ -302,7 +317,7 @@ export default class AgentSessionHistory extends View {
           cx.notify();
         } else if (event.key === "escape") {
           if (!this.archivePending) closeOverlay(this.target.overlay);
-        } else if (event.key === "enter" && !this.inline) this.choose(undefined, cx);
+        } else if (event.key === "enter" && (!this.inline || this.listFailed)) this.choose(undefined, cx);
         else {
           const offset = { up: -1, down: 1, pageup: -visibleRows, pagedown: visibleRows }[event.key];
           if (!offset || !rows.length) return;
@@ -328,7 +343,7 @@ export default class AgentSessionHistory extends View {
           .child(div().id("history-close").px(6).py(4).rounded(5).text_size(11).text_color(t.dim)
             .cursor_pointer().hover(el => el.bg(t.hover))
             .on_click(() => { if (!this.archivePending) closeOverlay(this.target.overlay); }).child("Esc"))))
-      .when(this.inline, el => el.child(withInputPaste("history-search", this, this.input,
+      .when(this.inline && !this.listFailed, el => el.child(withInputPaste("history-search", this, this.input,
         h_flex().h(36).w_full().flex_none().px(10).gap(10).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
           .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none().text_color(t.muted))
           .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(13).text_color(t.foreground)), t, "top_left")))
@@ -336,22 +351,22 @@ export default class AgentSessionHistory extends View {
       .when(this.inline && !this.message, el => el.child(h_flex().items_center().gap(5).flex_none().px(4)
         .children(this.scopes.map(([key, text, tip]) => filterButton(`history-scope-${key}`, text,
           this.scope === key, () => { this.scope = key; }).tooltip(tip)))
-        .child(h_flex().gap(5).ml(4).pl(8).border_l_1().border_color(t.border)
+        .when(canArchive, el => el.child(h_flex().gap(5).ml(4).pl(8).border_l_1().border_color(t.border)
           .children(filters.map(([key, text]) => filterButton(`history-filter-${key}`, text,
-            this.filter === key, () => { this.filter = key; }))))
+            this.filter === key, () => { this.filter = key; })))))
         .child(div().flex_1())
         .child(div().text_size(11.5).text_color(t.dim).child(`${rows.length} ${rows.length === 1 ? "session" : "sessions"}`))
         .when(pageCount > 1, el => el.child(pageButton("‹", "Previous page", -1))
           .child(div().text_size(11.5).text_color(t.muted).child(`${this.page + 1} / ${pageCount}`))
           .child(pageButton("›", "Next page", 1)))))
       .when(this.inline && !rows.length && !this.message, el => el.child(div().px(10).py(6).text_size(12)
-        .text_color(t.dim).child(!this.sessions.length ? "No Codex sessions found"
+        .text_color(t.dim).child(!this.sessions.length ? `No ${this.agent.name} sessions found`
           : this.query ? "No matching sessions" : "No sessions in this view")))
       .when(this.inline && rows.length > 0, el => el
         .child(h_flex().flex_none().px(10).gap(10).items_center()
           .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.dim).child("Session"))
           .child(heading("createdAt", "Started")).child(heading("updatedAt", "Last updated"))
-          .child(div().w(26).flex_none()))
+          .when(canArchive, el => el.child(div().w(26).flex_none())))
         .child(v_flex().id("history-results").w_full().h(viewport).flex_none()
           .overflow_y_scrollbar().track_scroll(this.scroll)
           .children(pageRows.map((session, index) => h_flex().id(`history-session-${session.id}`).h(rowHeight).flex_none()
@@ -365,7 +380,7 @@ export default class AgentSessionHistory extends View {
                 .child(div().truncate().text_size(11).text_color(t.dim).child(
                   `${session.archived ? "Archived · " : ""}${session.folderAvailable ? "" : "Folder unavailable · "}${session.cwd ?? ""}`)))
               .child(position(localTime(session.createdAt))).child(position(localTime(session.updatedAt), t.muted)))
-            .child(this.archiveMenu(session, t))))))
+            .when(canArchive, el => el.child(this.archiveMenu(session, t)))))))
       .when(Boolean(feedback), el => el.child(h_flex().flex_none().h(30).items_center().gap(8).px(6)
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(this.actionError ? t.ansi1 : t.dim)
           .child(feedback))
@@ -373,7 +388,7 @@ export default class AgentSessionHistory extends View {
           .bg(t.selected).text_size(12).text_color(t.foreground).cursor_pointer().hover(style => style.bg(t.hover))
           .on_click((_event, cx) => this.setArchived(archiveChoice ?? undoSession, false, cx, Boolean(archiveChoice)))
           .child(archiveChoice ? "Unarchive and resume" : "Undo")))))
-      .when(!this.inline && Boolean(this.agent), el => el.child(div().id("history-native-resume").px(10).py(8)
+      .when((!this.inline || this.listFailed) && Boolean(this.agent), el => el.child(div().id("history-native-resume").px(10).py(8)
         .rounded(7).bg(t.selected).text_size(13).text_color(t.foreground).cursor_pointer()
         .hover(el => el.bg(t.hover)).on_click((_event, cx) => this.choose(undefined, cx))
         .child(`Open ${this.agent.name} session picker`)));

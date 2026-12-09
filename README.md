@@ -15,7 +15,7 @@
 - **首次安装，或以前从 ZIP 安装过**。运行 `git clone https://github.com/sortbylist/herdr-readable.git`，进入 `herdr-readable` 目录并运行 `.\Install.ps1`，然后在 Herdr 中选择 `herdr-readable`。已有的同名布局和配套 mod 会先备份，再按原名更新。
 - **已有 Git 克隆**。在克隆目录运行 `.\Update.ps1`。脚本要求工作树干净，先执行 `git pull --ff-only`，再调用安装脚本应用更新。
 
-脚本保留其他布局和目标电脑已有的 `herdr-readable` 布局偏好。备份位于 `%LOCALAPPDATA%\herdr-customization-backups`。已在 Herdr App 0.1.20 和 Core 0.1.23 验证。仓库流程需要 Git，Codex 历史功能需要 Node.js 和 Codex CLI。
+脚本保留其他布局和目标电脑已有的 `herdr-readable` 布局偏好。备份位于 `%LOCALAPPDATA%\herdr-customization-backups`。已在 Herdr App 0.1.20 和 Core 0.1.23 验证。仓库流程需要 Git。本机内嵌会话列表需要 Node.js。检测到 Claude Code 和 npm 时，脚本会从 npm 注册表安装 Claude Agent SDK。Pi 列表使用本机 npm 安装的 Pi。
 
 Herdr 官方的 `add this layout` 和 `add this mod` 是交给 Agent 的导入提示。官方指南要求同名时给导入的文件或目录改名，并同步修改引用。重复导入可能多出一套。此仓库的脚本用于维护固定名称的安装。
 
@@ -51,7 +51,7 @@ Windows 上的会话列表和归档使用 PowerShell 7、Node.js 及本机 Agent
 
 本机 Codex 处于 **Idle** 或 **Done** 时，Agents 卡片右下角会显示 **Archive** 操作。只有单个终端的标签也可从顶部标签的右键菜单执行。分屏时可从 Agents 归档对应窗格。Herdr 在空闲时预先定位已保存的会话 ID，完成后按钮才可点击；点击后立即按普通 **Close** 流程关闭终端，App 确认窗格已移除后在后台按该 ID 归档。归档失败时终端保持关闭，会话仍可在 **Session History → Active** 中重新归档。成功的会话出现在 **Session History → Archived**。
 
-Session history 从目标机读取历史。仓库只收录源码、配置模板和演示截图。详见 [RECIPE.md](RECIPE.md) 中的运行行为和依赖。
+Windows 本机的 **Session History** 为 Codex、Claude Code 和 Pi 提供会话列表，可按目录或 Git 仓库筛选，按标题、目录和 ID 搜索，或按时间排序。点击会话会在原工作目录打开新终端。Codex 还可切换 **Active / Archived**。远端或列表读取失败时，可打开 Agent 自带的终端选择器。详见 [RECIPE.md](RECIPE.md) 中的运行行为和依赖。
 
 ## 开发
 
