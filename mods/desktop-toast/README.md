@@ -1,15 +1,21 @@
 # Herdr 桌面提醒
 
-`herdr-readable` 收到带跳转动作的简短通知时，使用 PowerShell 和 WPF 在 Windows 主屏幕右下角显示独立的置顶卡片。卡片出现时保留当前应用的焦点。点 **View** 会尝试激活发出通知的 Herdr 窗口，并执行通知自带的跳转动作。点 **Dismiss** 只关闭卡片。
+Herdr 在后台或最小化时，`herdr-readable` 用 PowerShell 和 WPF 在 Windows 主屏幕右上角显示符合条件的桌面通知。卡片出现时保留当前应用的焦点。点 **View** 或卡片正文会尝试激活发出通知的 Herdr 窗口。带跳转动作的通知也会执行原有动作。点 **Dismiss** 关闭卡片。
 
 ## 方案 A · PowerShell 与 WPF
 
 布局根节点通过 `"toast": "desktop-toast"` 启用。开发在 `mods/desktop-toast/` 进行，运行副本位于 `%USERPROFILE%/.config/herdr-app/mods/desktop-toast/`，设置了 `HERDR_APP_HOME` 时以它为准。安装脚本会复制整个 mod。开发时可直接同步已修改的文件，再运行 `herdr-app check <mod 目录>`。
 
-- 原通知保留在 Herdr 内，沿用宿主分配的 ID、位置和超时。Windows 上的 Agent 等待输入也会显示桌面卡片。普通错误、长文本、机器登录提示和无跳转动作的提示只显示在 Herdr 内。
-- 桌面卡片预留最多四个槽位，实际数量取决于主屏幕工作区高度。槽满时，后来的通知会显示在 Herdr 内。桌面卡片目前使用状态圆点，应用内回退会保留通知自带的图标和登录命令的 Copy 按钮。
-- 桌面卡片在 Herdr 原通知过期前收起。Herdr 0.1.20 的完成通知默认 5 秒，等待输入默认 8 秒，宿主显式传入的 `timeout` 单位为毫秒。启动 PowerShell 和 WPF 的时间也计入期限，剩余时间过短时只显示应用内通知。
-- 优先用 `pwsh.exe`，无法启动时尝试 `powershell.exe`。脚本遵循各自的执行策略。Windows 可能拒绝将 Herdr 切到前台，这时 View 仍会执行会话跳转动作。若原通知已关闭，仍在桌面显示的卡片会按自己的计时收起，View 的会话动作随原通知取消。主屏幕以外的显示器、锁屏和独占全屏下的展示尚未验证。
+- Herdr 在后台或最小化时，桌面提醒优先交给常驻 worker。首次通知会启动 worker；第一张走 `notify.ps1` 的一次性回退，worker 就绪后后续卡片走常驻路径。本机实测冷启动约 1.6 秒，热路径约 0.3–0.6 秒。
+- 参照本机 Zed 的右上角通知位置，卡片在右上角向下排列：最新在最下方、旧卡依次向上。超过三张时，新卡进入最下方，最上方最旧的卡片关闭，其余整体上移；任意卡片关闭后，其余卡片重新贴顶排列。
+- worker 位于 `mods/desktop-toast/worker.ps1`，由 `launch-worker.ps1` 启动。状态和日志在 `data/desktop-toast`：`worker.json` 心跳、`worker.log` 日志、`worker.stdout.log` / `worker.stderr.log` 启动日志。切换 layout 或 `herdr-app` 退出时 worker 退出；它跟随 `herdr-app`，不跟随 `herdr-core`。其他情况下 20 分钟无活动或写入 `worker.stop` 后退出；心跳缺失或过期时回退一次性脚本并重启 worker。
+- 图标优先使用通知自带的 `icon`；没有时使用终端/Agent 的 `program.icon`；普通终端使用 `icons/shell.svg`；都没有时使用状态圆点兜底。支持 app home 下的 SVG 和 PNG，SVG 由内置的最小渲染器绘制。
+- worker 自己执行 View 的跳转动作，因此桌面卡片可以活过应用内 toast。应用内 toast 在桌面卡片显示后关闭。Herdr 在前台时只显示应用内提醒；切回 Herdr 时，尚未处理的桌面卡片会收起。侧栏的 **Done** 卡片可继续保留，点击卡片可回到对应 Agent。
+- 桌面卡片取标题和正文的首行，分别最多显示 160 和 240 个字符，省略内容时加 `...`。应用内通知继续使用原文、位置和超时。
+- 后台可显示带跳转动作的提醒和 `level: "error"` 的错误。没有跳转动作的错误点 **View** 后只激活 Herdr。Agent 等待输入的错误会按等待状态显示并跳回对应窗格。机器登录提示和无跳转动作的普通提示留在应用内。
+- 桌面同时显示最多三张卡片，实际数量取决于主屏幕工作区高度。满位时按上面的顺序关闭最旧卡片；被替换的通知继续使用原本的应用内超时。
+- 桌面卡片在 Herdr 原通知过期前收起。Herdr 0.1.21 的完成通知默认 5 秒，等待输入默认 8 秒，宿主显式传入的 `timeout` 单位为毫秒。启动 PowerShell 和 WPF 的时间也计入期限，剩余时间过短时只显示应用内通知。
+- 优先用 `pwsh.exe`，不可用时尝试 `powershell.exe`。PowerShell 7 直接从父进程定位 Herdr，Windows PowerShell 通过 CIM 定位。脚本遵循各自的执行策略。Windows 可能拒绝将 Herdr 切到前台，这时 View 仍会执行会话跳转动作。若原通知已关闭，桌面卡片会按自己的计时收起，View 的会话动作随原通知取消。
 
 ### 本机验证与回退
 

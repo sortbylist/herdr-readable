@@ -1,9 +1,10 @@
 import { join } from "path";
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, props, run, theme, window } from "herdr";
+import { agents, appHome, checking, closeOverlay, exec, props, readTextFile, run, terminals, theme, window, writeTextFile } from "herdr";
 
 const WAIT_MS = 120_000;
+const WORKER_VERSION = 1;
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
 function toUtf8Hex(value) {
@@ -14,6 +15,81 @@ function toUtf8Hex(value) {
 function loginMachine(body) {
   const match = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login ([a-z0-9][a-z0-9_.-]{0,31})$/.exec(body);
   return match && match[1] === match[2] ? match[1] : null;
+}
+
+function textPreview(text, limit) {
+  const [line, nextLine] = text.trim().split(/\r\n|[\r\n\u2028\u2029]/, 2);
+  const characters = [...line.trimEnd()];
+  return nextLine === undefined && characters.length <= limit
+    ? characters.join("")
+    : characters.slice(0, limit - 3).join("").trimEnd() + "...";
+}
+
+function notificationIcon(p) {
+  if (p.icon) return { icon: p.icon, tint: false };
+  const terminal = p.action?.args?.terminal;
+  if (!terminal) return null;
+  const agent = agents().find(candidate => candidate.address === terminal);
+  const program = agent?.program ?? terminals().find(candidate => candidate.address === terminal)?.program;
+  if (program?.icon) return { icon: program.icon, tint: Boolean(program.tint) };
+  return { icon: "icons/shell.svg", tint: true };
+}
+
+function workerData() {
+  return join(appHome(), "data", "desktop-toast");
+}
+
+async function workerReady() {
+  try {
+    const raw = await readTextFile(join(workerData(), "worker.json"));
+    if (!raw) return false;
+    const info = JSON.parse(raw);
+    return info.version === WORKER_VERSION && Number.isFinite(info.heartbeat) &&
+      Date.now() - info.heartbeat < 15_000;
+  } catch {
+    return false;
+  }
+}
+
+async function startWorker() {
+  try {
+    const launcher = join(appHome(), "mods", "desktop-toast", "launch-worker.ps1");
+    const worker = join(appHome(), "mods", "desktop-toast", "worker.ps1");
+    await exec("pwsh.exe", ["-NoProfile", "-NonInteractive", "-File", launcher,
+      "-Worker", worker, "-AppHome", appHome(), "-DataDir", workerData()], { timeout: 5000 });
+  } catch (error) {
+    console.warn(`desktop-toast: worker start: ${error}`);
+  }
+}
+
+async function handToWorker(p, payload, cx) {
+  const data = workerData();
+  const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  try {
+    await writeTextFile(join(data, "inbox", `${id}.json`),
+      JSON.stringify({ id, createdAt: Date.now(), appHome: appHome(), action: p.action ?? null, ...payload }), null);
+  } catch (error) {
+    console.warn(`desktop-toast: worker request: ${error}`);
+    return false;
+  }
+
+  const shown = join(data, "shown", `${id}.json`);
+  const unavailable = join(data, "unavailable", `${id}.json`);
+  const failed = join(data, "error", `${id}.json`);
+  for (let attempt = 0; attempt < 24; attempt++) {
+    await cx.sleep(50);
+    if (await readTextFile(shown)) {
+      closeOverlay(p.overlay);
+      return true;
+    }
+    if (await readTextFile(unavailable) || await readTextFile(failed)) return true;
+  }
+  try {
+    await writeTextFile(join(data, "cancel", `${id}.json`), JSON.stringify({ id }), null);
+  } catch {
+  }
+  if (await readTextFile(shown)) closeOverlay(p.overlay);
+  return true;
 }
 
 export default class DesktopToast extends View {
@@ -31,16 +107,32 @@ export default class DesktopToast extends View {
       (level === "error" || level === "warning" ? 8000 : 5000);
     const desktopLevel = level === "error" && action?.name === "agent.focus" ? "blocked" : level;
     const deadlineMs = Date.now() + Math.min(timeout, 90_000) - 350;
-    if (window()?.platform !== "windows" || !action?.name || desktopLevel === "error" ||
-      title.length > 160 || body.length > 240 || body.includes(String.fromCharCode(10)) ||
-      this.machine || timeout < 1000) return;
+    const hostWindow = window();
+    if (hostWindow?.platform !== "windows" || (hostWindow.active && hostWindow.visible) ||
+      (!action?.name && level !== "error") || this.machine || timeout < 1000) return;
 
-    // The notification owns this task, so closing it also cancels any late View action.
-    cx.spawn(async () => {
+    const icon = notificationIcon(p);
+    const payload = {
+      title: textPreview(title, 160),
+      body: textPreview(body, 240),
+      level: desktopLevel,
+      deadlineMs,
+      hasAction: true,
+      backgroundOnly: true,
+      icon: icon?.icon ?? null,
+      tint: Boolean(icon?.tint)
+    };
+
+    cx.spawn(async (cx) => {
       try {
+        if (await workerReady()) {
+          await handToWorker(p, payload, cx);
+          return;
+        }
+        startWorker();
         const script = join(appHome(), "mods", "desktop-toast", "notify.ps1");
-        const payload = toUtf8Hex(JSON.stringify({ title, body, level: desktopLevel, deadlineMs, hasAction: true }));
-        const args = ["-NoProfile", "-NonInteractive", "-Sta", "-File", script, "-PayloadHex", payload];
+        const hex = toUtf8Hex(JSON.stringify(payload));
+        const args = ["-NoProfile", "-NonInteractive", "-Sta", "-File", script, "-PayloadHex", hex];
         const started = Date.now();
         let result;
         try {
@@ -52,7 +144,7 @@ export default class DesktopToast extends View {
         const outcome = result.stdout.trim();
         if (result.code !== 0) throw new Error(result.stderr.trim().slice(0, 240) || `exit ${result.code}`);
         if (outcome === "view" || outcome === "view-background") {
-          run(action.name, action.args ?? {});
+          if (action?.name) run(action.name, action.args ?? {});
           if (outcome === "view-background") console.warn("desktop-toast: Herdr window could not be activated");
         } else if (outcome !== "dismiss") {
           if (outcome !== "unavailable") throw new Error("unexpected notifier response");
