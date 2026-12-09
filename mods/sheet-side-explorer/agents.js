@@ -212,7 +212,7 @@ export class AgentList {
       let completedAt;
       if (a.status === "done" || (status === "idle" && previousStatus === "working")) {
         completedAt = a.since ?? previous?.completedAt ?? now;
-      } else if (status === "idle" && (a.since == null || a.since === previous?.completedAt)) {
+      } else if (status === "idle") {
         completedAt = previous?.completedAt;
       }
       if (previousStatus === status && previous?.completedAt === completedAt) continue;
