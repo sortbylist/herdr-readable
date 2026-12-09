@@ -43,7 +43,6 @@ $surface = if ($isLight) { '#FBFBFB' } else { '#1F1F22' }
 $border = if ($isLight) { '#1A000000' } else { '#33FFFFFF' }
 $foreground = if ($isLight) { '#17171A' } else { '#F2F2F4' }
 $muted = if ($isLight) { '#6B6B72' } else { '#9A9AA3' }
-$chip = if ($isLight) { '#0F000000' } else { '#1FFFFFFF' }
 
 $accents = @{
     done    = '#16A34A'
@@ -63,11 +62,12 @@ $xaml = @'
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False"
         ResizeMode="NoResize" Width="408" Height="106"
-        WindowStartupLocation="Manual" FontFamily="Segoe UI">
+        WindowStartupLocation="Manual" FontFamily="Segoe UI, Microsoft YaHei UI"
+        UseLayoutRounding="True">
   <Window.Resources>
     <Style TargetType="Button">
       <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Padding" Value="10,4"/>
+      <Setter Property="Padding" Value="12,5"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
@@ -99,9 +99,9 @@ $xaml = @'
         <TextBlock x:Name="BodyText" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap" MaxHeight="40"
                    TextTrimming="CharacterEllipsis"/>
       </StackPanel>
-      <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-        <Button x:Name="ViewButton" Content="View" FontSize="12" Foreground="#FFFFFF" Margin="0,0,4,0"/>
-        <Button x:Name="DismissButton" Content="Dismiss" FontSize="12"/>
+      <StackPanel Grid.Column="2" Orientation="Vertical" VerticalAlignment="Center" MinWidth="80">
+        <Button x:Name="ViewButton" Content="View" FontSize="12" Foreground="#FFFFFF" Margin="0,0,0,3"/>
+        <Button x:Name="DismissButton" Content="Dismiss" FontSize="12" Background="Transparent"/>
       </StackPanel>
     </Grid>
   </Border>
@@ -125,7 +125,6 @@ $card.BorderBrush = New-Brush $border
 $titleText.Foreground = New-Brush $foreground
 $bodyText.Foreground = New-Brush $muted
 $dismissButton.Foreground = New-Brush $foreground
-$dismissButton.Background = New-Brush $chip
 $dot.Background = New-Brush $accent
 $viewButton.Background = New-Brush $accent
 
@@ -176,12 +175,14 @@ function Focus-SourceHerdrWindow([IntPtr]$handle) {
 
 $script:expiresAt = if ($payload.deadlineMs) { [long]$payload.deadlineMs } else { [long]::MaxValue }
 $script:outcome = 'dismiss'
-$viewButton.Add_Click({
+function Set-ViewOutcome {
     if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -lt $script:expiresAt) {
         $script:outcome = if (Focus-SourceHerdrWindow $sourceWindow) { 'view' } else { 'view-background' }
     }
     $window.Close()
-})
+}
+$viewButton.Add_Click({ Set-ViewOutcome })
+$card.Add_MouseLeftButtonUp({ Set-ViewOutcome })
 $dismissButton.Add_Click({ $window.Close() })
 $window.Add_PreviewKeyDown({
     param($sender, $event)
