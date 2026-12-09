@@ -1,0 +1,29 @@
+mods/sheet-tabs-readable/actions.js
+  s_20f138a86feba0::t_5be3a35478c7ef 74
+README.md
+  s_f7f218955ff40c::t_97db4518cc24f9 40-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1b94c36462fcd531a3e7b0c9bbb10b00f1f1d784073acf51c45685062f8eb038",
+  "prompts": {},
+  "sessions": {
+    "s_20f138a86feba0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25873-6893-79c1-ab01-ba38290e1317",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_f7f218955ff40c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25872-9729-7261-a5a0-4df78ecead6e",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
