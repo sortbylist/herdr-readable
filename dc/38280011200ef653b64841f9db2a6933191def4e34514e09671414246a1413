@@ -1,0 +1,72 @@
+mods/desktop-toast/worker.ps1
+  s_20f138a86feba0::t_b34d8221716fbd 105-106
+  s_20f138a86feba0::t_4a1b3470b7bc0c 155-157,195-198
+  s_20f138a86feba0::t_f55003930cd624 309-323,326,331
+  s_20f138a86feba0::t_9b935034787a57 1-30,39-104,107-108,110-134,136-154,158-194,199-254,284-285,287-295,300-308,324-325,327-330,332-335
+  s_20f138a86feba0::t_3bfb91ff1930bc 109
+  s_20f138a86feba0::t_a075c8a312be68 135
+  s_2bc2c234349497::t_5f65f3f0679d6a 31-38,255-283,286,296-299
+mods/desktop-toast/card.ps1
+  s_b25287a9d6f1ba::t_9390799f78797f 1-6,9-82,90-105,107-118,127-148
+  s_20f138a86feba0::t_7d104a4c42891c 7-8,83-89,106,119-126
+mods/desktop-toast/notify.ps1
+  s_20f138a86feba0::t_e323ccd36396da 33-34,36-47,49-52,55,59-60,63-64,66-69,71-72,74-86,88,90,92,94-102,105,109-114,171-185,187,189-200,209-221
+  s_20f138a86feba0::t_3bfb91ff1930bc 11
+  s_20f138a86feba0::t_6f5b49f7ea96cf 115-120
+  s_20f138a86feba0::t_9543909f186001 27-31,133,154-159
+  s_20f138a86feba0::t_98169c425df78d 35,56,65,70,73
+  s_20f138a86feba0::t_5d1b336c2fc97d 121
+mods/desktop-toast/README.md
+  s_20f138a86feba0::t_9543909f186001 18
+  s_20f138a86feba0::t_3bfb91ff1930bc 3,10
+  s_20f138a86feba0::t_46159419f3dd61 11-12
+  s_20f138a86feba0::t_f55003930cd624 9,13,16
+  s_20f138a86feba0::t_7d4dd531d09a6d 14,17
+  s_20f138a86feba0::t_98169c425df78d 15
+mods/desktop-toast/launch-worker.ps1
+  s_20f138a86feba0::t_9b935034787a57 1-14
+mods/desktop-toast/main.js
+  s_20f138a86feba0::t_29f5d3815ebefa 4
+  s_2bc2c234349497::t_7530bace6f2b49 28-37,114,121-123
+  s_20f138a86feba0::t_fa8d0c27ae0ba6 110,112,147
+  s_20f138a86feba0::t_7d4dd531d09a6d 20-27
+  s_20f138a86feba0::t_a0b86ad0ca0e9e 7,38-94,113,115-120,124,126,128-132,134-135
+  s_20f138a86feba0::t_6aaa9bbdf36428 111
+mods/desktop-toast/icon.ps1
+  s_20f138a86feba0::t_8ab25e84c8dee8 149-154
+  s_20f138a86feba0::t_3a15abc2b0d6cf 1-69,72-147,155-202
+  s_20f138a86feba0::t_fab3b715ff0ccb 148
+  s_20f138a86feba0::t_f89734190b024d 70-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dc38280011200ef653b64841f9db2a6933191def4e34514e09671414246a1413",
+  "prompts": {},
+  "sessions": {
+    "s_20f138a86feba0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25873-6893-79c1-ab01-ba38290e1317",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_2bc2c234349497": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "aceab163-0f0b-48a9-ab50-eb4c9ebf29d2",
+        "model": "rainbowcn/deepseek-v4-1-flash-261017"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_b25287a9d6f1ba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25996-136e-7010-bfcc-c6621210030c",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
