@@ -1,7 +1,6 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { checking, closeOverlay, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
-import { ArchiveAction } from "./agent-archive.js";
+import { checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
@@ -18,11 +17,6 @@ export default class SheetSide extends View {
       return;
     }
     const persist = !checking();
-    if (this.part === "archive" && persist) {
-      this.archive = new ArchiveAction(options, () => closeOverlay(options.overlay));
-      this.archive.bind(cx);
-      return;
-    }
     if (this.part === "spaces") {
       this.spaces = new SpaceList(cx, persist);
       this.scroll = ScrollHandle.new();
@@ -157,31 +151,10 @@ export default class SheetSide extends View {
           .on_click(toggleSidebar).child("»"))));
   }
 
-  archiveAction(t) {
-    const action = this.archive;
-    const state = action?.state ?? "binding";
-    const message = {
-      binding: "Identifying the saved Codex conversation…",
-      closing: "Closing the terminal…",
-      archiving: "Archiving the Codex conversation…",
-      retry: "The terminal closed, but archiving failed. Retry uses the same conversation ID.",
-    }[state];
-    const button = (label, primary, click) => h_flex().id(`archive-${label}`).h(26).px(9).items_center().rounded(5)
-      .bg(primary ? t.accent : t.input).text_color(primary ? t.accent_foreground : t.foreground)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).cursor_pointer().on_click(click).child(label);
-    return v_flex().w_full().p(14).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
-      .child(h_flex().gap(8).child(icon("archive", 15)).child(div().flex_1().min_w(0).child(message)))
-      .when(state === "binding" || state === "retry", el => el.child(
-        h_flex().gap(7).justify_end()
-          .child(button(state === "retry" ? "Dismiss" : "Cancel", false, () => action?.cancel()))
-          .when(state === "retry", row => row.child(button("Retry archive", true, (_e, cx) => action.retry(cx))))));
-  }
-
   render(cx) {
     const t = theme();
     if (this.menu) return this.menu.render(t);
     if (this.spacePicker) return this.spacePicker.render(t);
-    if (this.part === "archive") return this.archiveAction(t);
     const root = layout();
     const node = findNode(root, SIDEBAR.id);
     const width = node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;

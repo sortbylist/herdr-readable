@@ -1,13 +1,52 @@
-import { agents, appHome, exec, machines, notify, openOverlay, panes, run, setShared, shared, terminals, window } from "herdr";
+import { agents, appHome, exec, machines, notify, panes, run, setShared, shared, terminals, window } from "herdr";
 
 const idle = state => state === "idle" || state === "done";
 const pendingKey = address => `readable.archive.${address}`;
+const stateKey = "readable.archive.sessions";
+// 标签菜单关闭后它自己的任务会被取消，归档请求交给常驻的 Agents 列表处理。
+const requestKey = "readable.archive.requests";
 const script = () => `${appHome()}/mods/agent-session-history/codex-history.cjs`;
+const terminalKey = terminal => [terminal.address, terminal.created_ms ?? null, terminal.pid ?? null].join(":");
+const localReady = () => machines().some(machine => !machine.name && machine.layout === "ready");
+
+function records(key) {
+  const value = shared(key);
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function agentKey(agent) {
+  const terminal = terminals().find(candidate => candidate.address === agent.address);
+  return terminal ? [terminalKey(terminal), agent.pane, agent.since ?? ""].join("|") : null;
+}
+
+function stateFor(agent) {
+  const key = agentKey(agent);
+  const state = key ? records(stateKey)[key] : null;
+  if (state?.state === "preparing" && Date.now() - (state.at ?? 0) > 15000) return null;
+  return state?.pane === agent.pane ? state : null;
+}
+
+function saveState(key, value) {
+  const live = new Set(terminals().map(terminalKey));
+  const next = {};
+  for (const [candidate, entry] of Object.entries(records(stateKey))) {
+    if (live.has(entry.terminal)) next[candidate] = entry;
+  }
+  if (value) next[key] = value;
+  setShared(stateKey, next);
+}
+
+function saveRequest(key, value) {
+  const next = { ...records(requestKey) };
+  if (value) next[key] = value;
+  else delete next[key];
+  setShared(requestKey, next);
+}
 
 export function canArchive(agent) {
   if (window()?.platform !== "windows" || agent?.program?.key !== "codex" || agent.resume ||
       !agent.pane || !/^t[0-9a-z]+$/.test(agent.address) || !idle(agent.status) ||
-      shared(pendingKey(agent.address)) > Date.now()) return false;
+      shared(pendingKey(agent.address)) > Date.now() || !localReady()) return false;
   const statuses = new Map(agents().map(member => [member.address, member.status]));
   const live = terminals().filter(terminal => terminal.parent && terminal.state === "live");
   const family = new Set([agent.address]);
@@ -21,111 +60,96 @@ export function canArchive(agent) {
   return true;
 }
 
+export function archiveState(agent) {
+  if (!canArchive(agent)) return "unavailable";
+  return stateFor(agent)?.state ?? "waiting";
+}
+
+export function archiveReady(agent) {
+  return canArchive(agent) && stateFor(agent)?.state === "bound";
+}
+
+export function prepareArchive(agent, cx) {
+  if (!canArchive(agent) || Object.values(records(stateKey)).some(state =>
+    state.state === "preparing" && Date.now() - (state.at ?? 0) <= 15000)) return false;
+  const terminal = terminals().find(candidate => candidate.address === agent.address);
+  const key = agentKey(agent);
+  if (!terminal || !key || stateFor(agent)) return false;
+  const base = { terminal: terminalKey(terminal), pane: agent.pane, since: agent.since, at: Date.now() };
+  saveState(key, { ...base, state: "preparing" });
+  cx.spawn(async cx => {
+    let next = { ...base, state: "failed" };
+    try {
+      const result = await exec("node", [script(), "terminal-session", agent.address], { timeout: 10000 });
+      if (result.code !== 0) throw new Error("Session lookup failed");
+      const session = JSON.parse(result.stdout);
+      if (session.state === "bound") {
+        next = { ...base, state: "bound", session: session.session, codexHome: session.codexHome };
+      }
+    } catch {}
+    const current = agents().find(member => member.address === agent.address && member.pane === agent.pane);
+    if (!current || agentKey(current) !== key) saveState(key, null);
+    else saveState(key, next);
+    cx.notify();
+  });
+  return true;
+}
+
 export function tabArchiveTarget(tab) {
   const members = panes().filter(pane => pane.tab === tab);
   if (members.length !== 1) return null;
   const agent = agents().find(agent => agent.address === members[0].terminal);
-  return canArchive(agent) ? agent : null;
+  return archiveReady(agent) ? agent : null;
 }
 
 export function startArchive(agent) {
-  openOverlay({ mod: "sheet-side-explorer", kind: "window", width: 340,
-    key: `readable.archive.${agent.pane}`,
-    props: { part: "archive", address: agent.address, pane: agent.pane } });
+  const state = stateFor(agent);
+  const pane = panes().find(current => current.pane === agent.pane && current.terminal === agent.address);
+  if (!archiveReady(agent) || state?.state !== "bound" || !pane) return false;
+  const key = agentKey(agent);
+  setShared(pendingKey(agent.address), Date.now() + 45000);
+  const single = panes().filter(current => current.tab === pane.tab).length === 1;
+  if (single) run("tab.close", { id: pane.tab });
+  else run("pane.close", { pane: pane.pane });
+  saveRequest(key, {
+    address: agent.address, pane: pane.pane, session: state.session, codexHome: state.codexHome,
+    state: "pending", at: Date.now(),
+  });
+  return true;
 }
 
-export class ArchiveAction {
-  constructor({ address, pane }, dismiss) {
-    this.address = address;
-    this.pane = pane;
-    this.dismiss = dismiss;
-    this.state = "binding";
-  }
-
-  cancel() {
-    this.state = "cancelled";
-    this.dismiss();
-  }
-
-  target() {
-    const agent = agents().find(agent => agent.address === this.address && agent.pane === this.pane);
-    if (!canArchive(agent) || !machines().some(machine => !machine.name && machine.layout === "ready")) return null;
-    return panes().find(pane => pane.pane === this.pane && pane.terminal === this.address);
-  }
-
-  bind(cx) {
-    cx.spawn(async cx => {
-      try {
-        if (!this.target()) throw new Error("The Codex terminal is no longer idle.");
-        const result = await exec("node", [script(), "terminal-session", this.address], { timeout: 10000 });
-        if (this.state === "cancelled") return;
-        if (result.code !== 0) throw new Error("Herdr could not verify the Codex session in this terminal.");
-        this.session = JSON.parse(result.stdout);
-        if (this.session.state !== "bound") {
-          throw new Error(this.session.state === "ambiguous"
-            ? "This terminal has several saved conversations. Choose the intended one in Session History."
-            : "Herdr could not identify a saved conversation. Try again after Codex saves its first reply.");
-        }
-        this.close(cx);
-      } catch (error) {
-        if (this.state === "cancelled") return;
-        notify({ level: "error", title: "Could not archive the Codex session", body: error.message });
-        this.dismiss();
-      }
-    });
-  }
-
-  close(cx) {
-    const pane = this.target();
-    if (!pane) {
-      notify({ level: "warning", title: "Codex is no longer idle" });
-      this.dismiss();
-      return;
-    }
-    this.state = "closing";
-    setShared(pendingKey(this.address), Date.now() + 45000);
-    cx.notify();
-    cx.spawn(async cx => {
-      try {
-        const single = panes().filter(current => current.tab === pane.tab).length === 1;
-        if (single) run("tab.close", { id: pane.tab });
-        else run("pane.close", { pane: pane.pane });
-        const deadline = Date.now() + 3000;
-        for (;;) {
-          if (!machines().some(machine => !machine.name && machine.layout === "ready")) {
-            throw new Error("The Core disconnected before Herdr could confirm the close.");
-          }
-          if (!panes().some(current => current.pane === pane.pane || current.terminal === this.address)) break;
-          if (Date.now() >= deadline) throw new Error("Herdr could not confirm the terminal was closed.");
-          await cx.sleep(100);
-        }
-        await this.archive(cx);
-      } catch (error) {
-        notify({ level: "error", title: "Could not complete Close and archive", body: error.message });
-        this.dismiss();
-      } finally {
-        setShared(pendingKey(this.address), null);
-      }
-    });
-  }
-
-  async archive(cx) {
-    this.state = "archiving";
-    cx.notify();
+export function processArchive(cx) {
+  const current = Object.entries(records(requestKey));
+  if (!current.length) return false;
+  const entry = current.find(([, request]) => request.state === "pending" ||
+    (request.state === "processing" && Date.now() - request.at > 60000));
+  if (!entry) return true;
+  const [key, request] = entry;
+  saveRequest(key, { ...request, state: "processing", at: Date.now() });
+  cx.spawn(async cx => {
     try {
-      const args = [script(), "archive", this.session.session];
-      if (this.session.codexHome) args.push(this.session.codexHome);
+      const deadline = Date.now() + 3000;
+      for (;;) {
+        if (!localReady()) throw new Error("The Core disconnected before Herdr could confirm the close.");
+        if (!panes().some(pane => pane.pane === request.pane || pane.terminal === request.address)) break;
+        if (Date.now() >= deadline) throw new Error("Herdr could not confirm the terminal was closed.");
+        await cx.sleep(100);
+      }
+      const args = [script(), "archive", request.session];
+      if (request.codexHome) args.push(request.codexHome);
       const result = await exec("node", args, { timeout: 28000 });
       if (result.code !== 0 || JSON.parse(result.stdout).archived !== true) throw new Error("Archive failed");
       notify({ level: "success", title: "Codex session archived", body: "Find it under Session History → Archived." });
-      this.dismiss();
     } catch {
-      this.state = "retry";
+      notify({
+        level: "error", title: "Terminal closed; archive failed",
+        body: "Archive the Codex session from Session History → Active.",
+      });
+    } finally {
+      saveRequest(key, null);
+      setShared(pendingKey(request.address), null);
       cx.notify();
     }
-  }
-
-  retry(cx) {
-    if (this.state === "retry") cx.spawn(cx => this.archive(cx));
-  }
+  });
+  return true;
 }

@@ -1,7 +1,7 @@
 import { div, image, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
-import { canArchive, startArchive } from "./agent-archive.js";
+import { archiveReady, archiveState, canArchive, prepareArchive, processArchive, startArchive } from "./agent-archive.js";
 import { AgentRecovery, titleFor } from "./agent-recovery.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -103,7 +103,18 @@ export class AgentList {
     catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
 
-    if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
+    if (persist) {
+      this.syncArchives(cx);
+      cx.timer.every(500, cx => this.syncArchives(cx));
+      cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
+    }
+  }
+
+  syncArchives(cx) {
+    if (processArchive(cx)) return;
+    for (const agent of agents()) {
+      if (prepareArchive(agent, cx)) break;
+    }
   }
 
   entries(all = terminals()) {
@@ -245,6 +256,8 @@ export class AgentList {
     const machine = !a.resume && a.address.includes("/") ? a.address.split("/")[0] : null;
     const title = detail ?? a.program?.name ?? label;
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
+    const archive = archiveState(a);
+    const archiveHint = archive === "ready" ? "Archive" : archive === "failed" ? "Archive unavailable" : "Preparing archive…";
     const tools = h_flex().h(19).gap(4).flex_none().items_center()
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
         .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
@@ -264,14 +277,16 @@ export class AgentList {
           .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
       .when(canArchive(a), el => el.child(
         Button.new(`agent-archive-${a.address}`).size(19).flex_none().flex().items_center().justify_center()
-          .rounded(4).text_color(t.dim).cursor_pointer().tab_stop(true)
+          .rounded(4).text_color(archive === "ready" ? t.dim : t.input).cursor_pointer().tab_stop(true)
+          .disabled(!archiveReady(a))
           .hover(style => style.bg(t.selected).text_color(t.foreground))
           .focus(style => style.bg(t.selected).text_color(t.foreground))
-          .accessibility_label("Close and archive").tooltip("Close and archive")
+          .accessibility_label("Archive").tooltip(archiveHint)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
             cx.stop_propagation();
             startArchive(a);
+            cx.notify();
           }).child(svg("mods/workspace-chrome/archive.svg").size(14))));
     return v_flex().id(`agent-${a.address}`).mb(3).px(8).py(6).gap(3).rounded(7).flex_none().min_w(0)
       .bg(a.focused ? t.selected : t.raised)

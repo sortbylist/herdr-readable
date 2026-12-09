@@ -157,9 +157,9 @@ export class SidebarMenu {
       command("Rename", "square-pen", "tab.rename", { id }),
       command("New tab", "plus", "tab.new", { space }),
       { ...command("Close", "x", "tab.close", { id }), separated: true },
-      ...(agent ? [{ label: "Close and archive", icon: "archive", action: () => {
-        closeOverlay(props().overlay);
+      ...(agent ? [{ label: "Archive", icon: "archive", action: () => {
         startArchive(agent);
+        closeOverlay(props().overlay);
       } }] : []),
     ];
   }
