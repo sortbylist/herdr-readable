@@ -1,0 +1,38 @@
+mods/desktop-toast/card.ps1
+  s_20f138a86feba0::t_09eeaa69ff4144 38,93-95,122,151-153
+  s_20f138a86feba0::t_1279969b7d114c 41,45-47,49-50,99-107,124-127,135,137-138,150,154,159-162,164-166,168-174,176
+  s_20f138a86feba0::t_e5ccd6249d40cf 163
+mods/sheet-side-explorer/main.js
+  s_20f138a86feba0::t_5e49e250a059d5 13
+  s_20f138a86feba0::t_7e927b9004679b 3-4,14-19
+mods/desktop-toast/worker.ps1
+  s_20f138a86feba0::t_bd59f99badc702 16-23,39,48,110,114,165,263-271,309-314
+  s_20f138a86feba0::t_7e927b9004679b 319
+mods/desktop-toast/main.js
+  s_20f138a86feba0::t_ec234827df9b1d 28-38,40,43-44,73-75,155,170,179-180
+  s_20f138a86feba0::t_c8fab83d1787e6 45,151
+  s_20f138a86feba0::t_213f271b9c8847 136-144,185-187,189
+  s_20f138a86feba0::t_89419da7dc08e4 41-42,46-72,76,156-160,171-174
+mods/desktop-toast/README.md
+  s_20f138a86feba0::t_09eeaa69ff4144 13
+  s_20f138a86feba0::t_2096e092638805 9-10,14,17-19
+  s_20f138a86feba0::t_7e927b9004679b 11
+mods/desktop-toast/notify.ps1
+  s_20f138a86feba0::t_bd59f99badc702 171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b83d7cffb1e3924e1e03d5a128a3933d4ed91568eb98b87f1349a26b14a07575",
+  "prompts": {},
+  "sessions": {
+    "s_20f138a86feba0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25873-6893-79c1-ab01-ba38290e1317",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
