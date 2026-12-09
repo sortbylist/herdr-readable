@@ -1,0 +1,53 @@
+mods/agent-session-history/main.js
+  s_04aa52a2665232::t_f6248d77b51c76 191-193,195-197,199
+  s_04aa52a2665232::t_9478fe6feb9860 13,88-89,98,102-103,105,118-120,164,173-190,275,320,346,354,356,363,369,383,391
+mods/agent-session-history/package.json
+  s_04aa52a2665232::t_6c07eed090dba1 1-7
+RECIPE.md
+  s_04aa52a2665232::t_50daa117e2d7e7 38
+mods/agent-session-history/local-history.cjs
+  s_04aa52a2665232::t_5d158af82be339 28-30
+  s_799df0ecba72f1::t_84de4901c30af0 1-27,31-61
+Install.ps1
+  s_04aa52a2665232::t_571701e7670c83 117-130
+README.md
+  s_04aa52a2665232::t_76d676d6b49527 18,54
+mods/agent-session-history/codex-history.cjs
+  s_04aa52a2665232::t_e836923a7e1d0e 1-3,5,130
+mods/agent-session-history/package-lock.json
+  s_04aa52a2665232::t_437f924bd5e693 1-1549
+mods/agent-session-history/session-folders.cjs
+  s_b25287a9d6f1ba::t_274c73304f17ca 1-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "78a8403307fbc1612e12779afeb610aff1d00ce87984b52837e725ead5c4aa76",
+  "prompts": {},
+  "sessions": {
+    "s_04aa52a2665232": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a259a4-65e1-7033-8584-929290aa8ebd",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_799df0ecba72f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a259c2-61ea-7bf3-a500-04f40be48979",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_b25287a9d6f1ba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25996-136e-7010-bfcc-c6621210030c",
+        "model": "unknown"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
