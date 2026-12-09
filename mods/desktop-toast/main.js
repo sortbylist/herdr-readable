@@ -25,14 +25,55 @@ function textPreview(text, limit) {
     : characters.slice(0, limit - 3).join("").trimEnd() + "...";
 }
 
-function notificationIcon(p) {
-  if (p.icon) return { icon: p.icon, tint: false };
+function agentStatusLabel(status) {
+  switch (status) {
+    case "blocked": return "Needs you";
+    case "done": return "Finished running tools";
+    case "working": return "Working";
+    case "idle": return "Idle";
+    default: return "";
+  }
+}
+
+function notificationDetails(p) {
   const terminal = p.action?.args?.terminal;
-  if (!terminal) return null;
-  const agent = agents().find(candidate => candidate.address === terminal);
-  const program = agent?.program ?? terminals().find(candidate => candidate.address === terminal)?.program;
-  if (program?.icon) return { icon: program.icon, tint: Boolean(program.tint) };
-  return { icon: "icons/shell.svg", tint: true };
+  const agent = terminal ? agents().find(candidate => candidate.address === terminal) : null;
+  const terminalRecord = terminal ? terminals().find(candidate => candidate.address === terminal) : null;
+  const program = agent?.program ?? terminalRecord?.program;
+  const terminalTitle = agent?.title && !/^t[0-9a-z]+$/i.test(agent.title) ? agent.title : null;
+  const tabTitle = agent?.tab_name && !/^\d+$/.test(agent.tab_name) ? agent.tab_name : null;
+  const title = tabTitle || terminalTitle || p.title;
+  const space = agent?.space_name ?? terminalRecord?.space_name ?? null;
+  let status = "Info";
+  let statusTone = "info";
+  if (p.level === "error" && p.action?.name === "agent.focus") {
+    status = "Needs you";
+    statusTone = "blocked";
+  } else if (agent?.status) {
+    status = agentStatusLabel(agent.status) || "Info";
+    statusTone = agent.status;
+  } else if (p.level === "error") {
+    status = "Error";
+    statusTone = "error";
+  } else if (p.level === "warning") {
+    status = "Warning";
+    statusTone = "warning";
+  } else if (p.level === "success") {
+    status = "Done";
+    statusTone = "done";
+  }
+  const candidates = [title, tabTitle, terminalTitle, agent?.title, agent?.tab_name, space, status]
+    .filter(Boolean).map(value => String(value).trim());
+  if (space && (tabTitle || agent?.tab_name)) candidates.push(`${space} / ${tabTitle || agent?.tab_name}`);
+  const rawBody = String(p.body ?? "").trim();
+  const duplicate = !rawBody || candidates.some(value =>
+    rawBody === value || rawBody.startsWith(`${value} / `) || rawBody.endsWith(` / ${value}`) ||
+    (value.length >= 4 && rawBody.includes(value) && rawBody.length <= value.length + 8));
+  const message = duplicate ? "" : rawBody;
+  const icon = p.icon ? { icon: p.icon, tint: false } :
+    program?.icon ? { icon: program.icon, tint: Boolean(program.tint) } :
+    terminal ? { icon: "icons/shell.svg", tint: true } : null;
+  return { title, status, statusTone, space, message, icon };
 }
 
 function workerData() {
@@ -92,17 +133,31 @@ async function handToWorker(p, payload, cx) {
   return true;
 }
 
+async function waitForWorker(cx, timeoutMs) {
+  const attempts = Math.ceil(timeoutMs / 50);
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (await workerReady()) return true;
+    await cx.sleep(50);
+  }
+  return false;
+}
+
 export default class DesktopToast extends View {
   init(initialProps, cx) {
     if (checking()) return;
     const p = initialProps?.title !== undefined ? initialProps : props();
     if (!p?.title || !p.overlay) return;
 
-    const { title, action } = p;
+    const { action } = p;
     const body = p.body ?? "";
     const level = p.level ?? "info";
-    this.notification = p;
     this.machine = loginMachine(body);
+    const details = notificationDetails(p);
+    this.notification = {
+      ...p,
+      title: details.title,
+      body: [details.status, details.space, details.message].filter(Boolean).join(" • ")
+    };
     const timeout = Number.isFinite(p.timeout) ? p.timeout :
       (level === "error" || level === "warning" ? 8000 : 5000);
     const desktopLevel = level === "error" && action?.name === "agent.focus" ? "blocked" : level;
@@ -111,25 +166,27 @@ export default class DesktopToast extends View {
     if (hostWindow?.platform !== "windows" || (hostWindow.active && hostWindow.visible) ||
       (!action?.name && level !== "error") || this.machine || timeout < 1000) return;
 
-    const icon = notificationIcon(p);
     const payload = {
-      title: textPreview(title, 160),
-      body: textPreview(body, 240),
+      title: textPreview(details.title, 160),
+      status: textPreview(details.status, 40),
+      statusTone: details.statusTone,
+      space: textPreview(details.space ?? "", 80),
+      message: textPreview(details.message, 240),
       level: desktopLevel,
       deadlineMs,
       hasAction: true,
       backgroundOnly: true,
-      icon: icon?.icon ?? null,
-      tint: Boolean(icon?.tint)
+      icon: details.icon?.icon ?? null,
+      tint: Boolean(details.icon?.tint)
     };
 
     cx.spawn(async (cx) => {
       try {
-        if (await workerReady()) {
-          await handToWorker(p, payload, cx);
-          return;
+        if (!(await workerReady())) {
+          await startWorker();
+          await waitForWorker(cx, 3500);
         }
-        startWorker();
+        if (await workerReady() && await handToWorker(p, payload, cx)) return;
         const script = join(appHome(), "mods", "desktop-toast", "notify.ps1");
         const hex = toUtf8Hex(JSON.stringify(payload));
         const args = ["-NoProfile", "-NonInteractive", "-Sta", "-File", script, "-PayloadHex", hex];

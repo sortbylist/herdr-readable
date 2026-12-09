@@ -1,6 +1,7 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { appHome, checking, exec, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { join } from "path";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
@@ -9,6 +10,13 @@ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememb
 
 export default class SheetSide extends View {
   init(_props, cx) {
+    if (!checking()) {
+      const home = appHome();
+      exec("pwsh.exe", ["-NoProfile", "-NonInteractive", "-File",
+        join(home, "mods", "desktop-toast", "launch-worker.ps1"),
+        "-Worker", join(home, "mods", "desktop-toast", "worker.ps1"),
+        "-AppHome", home, "-DataDir", join(home, "data", "desktop-toast")], { timeout: 5000 }).catch(() => {});
+    }
     const options = props();
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";

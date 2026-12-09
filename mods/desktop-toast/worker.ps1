@@ -13,6 +13,14 @@ $env:HERDR_APP_HOME = $AppHome
 
 . (Join-Path $PSScriptRoot 'card.ps1')
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class HerdrToastForeground {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
+}
+'@
 
 $script:WorkerVersion = 1
 $script:DataDir = $DataDir
@@ -28,6 +36,7 @@ $script:StartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $script:LastHeartbeat = [DateTimeOffset]::MinValue
 $script:LastActivity = [DateTimeOffset]::UtcNow
 $script:Cards = [System.Collections.Generic.List[object]]::new()
+$script:CardLifetimeMs = 6 * 60 * 60 * 1000
 $script:Layout = $null
 try {
     $shared = Get-Content -Raw -LiteralPath (Join-Path $AppHome 'shared.json') | ConvertFrom-Json
@@ -36,6 +45,7 @@ try {
 }
 $script:WatchApp = Test-Path -LiteralPath (Join-Path $AppHome 'herdr-app.sock')
 $script:NextLifecycle = [DateTimeOffset]::UtcNow.AddSeconds(5)
+$script:NextForeground = [DateTimeOffset]::UtcNow
 
 foreach ($directory in @($script:Inbox, $script:Shown, $script:Unavailable, $script:Failed, $script:Cancel)) {
     $null = New-Item -ItemType Directory -Path $directory -Force
@@ -97,11 +107,11 @@ $script:Application.ShutdownMode = 'OnExplicitShutdown'
 $script:Margin = 24
 $script:Pitch = 116
 $script:Area = [Windows.SystemParameters]::WorkArea
-$script:MaxCards = [Math]::Max(0, [Math]::Min(3, [Math]::Floor(($script:Area.Height - 2 * $script:Margin + 10) / $script:Pitch)))
+$script:MaxCards = 1
 
 function Update-Positions {
     $script:Area = [Windows.SystemParameters]::WorkArea
-    $script:MaxCards = [Math]::Max(0, [Math]::Min(3, [Math]::Floor(($script:Area.Height - 2 * $script:Margin + 10) / $script:Pitch)))
+    $script:MaxCards = 1
     $count = $script:Cards.Count
     for ($index = 0; $index -lt $count; $index++) {
         $card = $script:Cards[$index]
@@ -152,13 +162,7 @@ function Close-Card($card, [bool]$view) {
 }
 
 function Add-Card($payload, [string]$id) {
-    $deadline = if ($payload.deadlineMs) { [long]$payload.deadlineMs } else {
-        [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 10000
-    }
-    if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge $deadline - 500) {
-        Write-Marker $script:Unavailable $id ([pscustomobject]@{ id = $id; reason = 'expired' })
-        return
-    }
+    $deadline = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + $script:CardLifetimeMs
 
     Update-Positions
     if ($script:MaxCards -le 0) {
@@ -256,6 +260,15 @@ function Expire-Cards {
     }
 }
 
+function Test-HerdrForeground {
+    $window = [HerdrToastForeground]::GetForegroundWindow()
+    $processId = 0
+    [void][HerdrToastForeground]::GetWindowThreadProcessId($window, [ref]$processId)
+    if (!$processId) { return $false }
+    $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+    return $process -and $process.ProcessName -eq 'herdr-app'
+}
+
 function Test-WorkerLifecycle {
     $now = [DateTimeOffset]::UtcNow
     if ($now -lt $script:NextLifecycle) { return $true }
@@ -293,11 +306,17 @@ $poll.Add_Tick({
         Process-Inbox
         Expire-Cards
         Write-WorkerState
+        if ($script:Cards.Count -and [DateTimeOffset]::UtcNow -ge $script:NextForeground) {
+            $script:NextForeground = [DateTimeOffset]::UtcNow.AddMilliseconds(500)
+            if (Test-HerdrForeground) {
+                foreach ($card in @($script:Cards)) { Close-Card $card $false }
+            }
+        }
         if (!(Test-WorkerLifecycle)) {
             $script:Application.Shutdown()
             return
         }
-        if ((Test-Path -LiteralPath $script:StopFile) -or ([DateTimeOffset]::UtcNow - $script:LastActivity).TotalMinutes -ge 20) {
+        if (Test-Path -LiteralPath $script:StopFile) {
             Remove-Item -LiteralPath $script:StopFile -Force -ErrorAction SilentlyContinue
             $script:Application.Shutdown()
         }

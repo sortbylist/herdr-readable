@@ -35,14 +35,19 @@ function New-ToastWindow {
     $accents = @{
         done    = '#16A34A'
         success = '#16A34A'
-        blocked = '#D97706'
+        blocked = '#DC2626'
         working = '#D97706'
         warning = '#D97706'
+        idle    = '#6B6B72'
         error   = '#DC2626'
         info    = '#4F46E5'
     }
-    $accent = $accents[[string]$Payload.level]
+    $statusTone = if ($Payload.statusTone) { [string]$Payload.statusTone } else { [string]$Payload.level }
+    $accent = $accents[$statusTone]
+    if (-not $accent) { $accent = $accents[[string]$Payload.level] }
     if (-not $accent) { $accent = $accents['info'] }
+    $accentHex = $accent.TrimStart('#')
+    $badgeBackground = if ($isLight) { '#1A' + $accentHex } else { '#33' + $accentHex }
 
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -85,11 +90,21 @@ function New-ToastWindow {
         <Border x:Name="Dot" Width="8" Height="8" CornerRadius="4"
                 HorizontalAlignment="Center" VerticalAlignment="Center"/>
         <Image x:Name="IconImage" Stretch="Uniform" Visibility="Collapsed"/>
+        <Border x:Name="StatusDot" Width="7" Height="7" CornerRadius="3.5"
+                HorizontalAlignment="Right" VerticalAlignment="Top"
+                BorderThickness="1.5" Visibility="Collapsed"/>
       </Grid>
       <StackPanel Grid.Column="1" Margin="0,0,10,0" VerticalAlignment="Top">
         <TextBlock x:Name="TitleText" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-        <TextBlock x:Name="BodyText" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap" MaxHeight="40"
-                   TextTrimming="CharacterEllipsis"/>
+        <StackPanel x:Name="MetaRow" Orientation="Horizontal" Margin="0,3,0,0">
+          <Border x:Name="StatusBadge" CornerRadius="4" Padding="5,1" Margin="0,0,6,0"
+                  VerticalAlignment="Center" Visibility="Collapsed">
+            <TextBlock x:Name="StatusText" FontSize="11" FontWeight="SemiBold"/>
+          </Border>
+          <TextBlock x:Name="SpaceText" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <TextBlock x:Name="BodyText" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap" MaxHeight="32"
+                   TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
       </StackPanel>
       <StackPanel Grid.Column="2" Orientation="Vertical" VerticalAlignment="Center" MinWidth="80">
         <Button x:Name="ViewButton" Content="View" FontSize="12" Foreground="#FFFFFF" Margin="0,0,0,3"/>
@@ -104,7 +119,12 @@ function New-ToastWindow {
     $card = $window.FindName('Card')
     $dot = $window.FindName('Dot')
     $iconImage = $window.FindName('IconImage')
+    $statusDot = $window.FindName('StatusDot')
     $titleText = $window.FindName('TitleText')
+    $metaRow = $window.FindName('MetaRow')
+    $statusBadge = $window.FindName('StatusBadge')
+    $statusText = $window.FindName('StatusText')
+    $spaceText = $window.FindName('SpaceText')
     $bodyText = $window.FindName('BodyText')
     $viewButton = $window.FindName('ViewButton')
     $dismissButton = $window.FindName('DismissButton')
@@ -112,7 +132,10 @@ function New-ToastWindow {
     $card.Background = New-ToastBrush $surface
     $card.BorderBrush = New-ToastBrush $border
     $titleText.Foreground = New-ToastBrush $foreground
+    $spaceText.Foreground = New-ToastBrush $muted
     $bodyText.Foreground = New-ToastBrush $muted
+    $statusText.Foreground = New-ToastBrush $accent
+    $statusBadge.Background = New-ToastBrush $badgeBackground
     $dismissButton.Foreground = New-ToastBrush $foreground
     $dot.Background = New-ToastBrush $accent
     $viewButton.Background = New-ToastBrush $accent
@@ -124,15 +147,33 @@ function New-ToastWindow {
         $iconImage.Visibility = 'Visible'
         $dot.Visibility = 'Collapsed'
     }
+    if ($statusTone -eq 'blocked' -and $iconSource) {
+        $statusDot.Background = New-ToastBrush '#DC2626'
+        $statusDot.BorderBrush = New-ToastBrush $surface
+        $statusDot.Visibility = 'Visible'
+    }
 
     $window.Title = [string]$Payload.title
     $titleText.Text = $window.Title
     $titleText.ToolTip = $titleText.Text
-    if ([string]::IsNullOrWhiteSpace([string]$Payload.body)) {
-        $bodyText.Visibility = 'Collapsed'
+    if ([string]::IsNullOrWhiteSpace([string]$Payload.status)) {
+        $statusBadge.Visibility = 'Collapsed'
     } else {
-        $bodyText.Text = [string]$Payload.body
+        $statusText.Text = [string]$Payload.status
+        $statusBadge.Visibility = 'Visible'
+    }
+    if ([string]::IsNullOrWhiteSpace([string]$Payload.space)) {
+        $spaceText.Visibility = 'Collapsed'
+    } else {
+        $spaceText.Text = [string]$Payload.space
+    }
+    if ($statusBadge.Visibility -eq 'Collapsed' -and $spaceText.Visibility -eq 'Collapsed') {
+        $metaRow.Visibility = 'Collapsed'
+    }
+    if (![string]::IsNullOrWhiteSpace([string]$Payload.message)) {
+        $bodyText.Text = [string]$Payload.message
         $bodyText.ToolTip = $bodyText.Text
+        $bodyText.Visibility = 'Visible'
     }
     if (-not [bool]$Payload.hasAction) { $viewButton.Visibility = 'Collapsed' }
 
