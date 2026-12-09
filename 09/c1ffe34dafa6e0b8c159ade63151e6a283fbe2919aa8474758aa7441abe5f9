@@ -1,0 +1,21 @@
+mods/desktop-toast/notify.ps1
+  s_20f138a86feba0::t_4be09c42f49235 104
+  s_20f138a86feba0::t_ca90b8aba17149 178,183-185
+  s_20f138a86feba0::t_164ab079e17de2 65-66,70,102-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "09c1ffe34dafa6e0b8c159ade63151e6a283fbe2919aa8474758aa7441abe5f9",
+  "prompts": {},
+  "sessions": {
+    "s_20f138a86feba0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25873-6893-79c1-ab01-ba38290e1317",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
