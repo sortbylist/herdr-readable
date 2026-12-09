@@ -1,0 +1,19 @@
+mods/sheet-side-explorer/agents.js
+  s_20f138a86feba0::t_0815ef1ba5f3e9 215
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3b2d1b22d5dbaf9974bca797df4d5786a7b58c093cf6b45fc655272dccdad3e9",
+  "prompts": {},
+  "sessions": {
+    "s_20f138a86feba0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25873-6893-79c1-ab01-ba38290e1317",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
