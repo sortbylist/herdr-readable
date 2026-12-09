@@ -168,7 +168,7 @@ $window.Add_Loaded({
 $area = [System.Windows.SystemParameters]::WorkArea
 $margin = 24
 $pitch = $window.Height + 10
-$slotCount = [Math]::Max(0, [Math]::Min(3, [Math]::Floor(($area.Height - 2 * $margin + 10) / $pitch)))
+$slotCount = 1
 $evictMessage = [Herdr.NotificationWindow]::RegisterWindowMessage('HerdrReadableDesktopToast.Evict')
 $windowHandle = [IntPtr]::Zero
 $evictHook = [Windows.Interop.HwndSourceHook]{
