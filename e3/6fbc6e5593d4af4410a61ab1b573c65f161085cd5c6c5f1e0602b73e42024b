@@ -1,0 +1,33 @@
+README.md
+  s_e97cf6980366c2::t_24b81323cfc349 46
+  s_e97cf6980366c2::t_4f86ac3135b02f 49
+mods/changes-readable/git.js
+  s_e97cf6980366c2::t_bb82a1904ffd8c 152
+mods/changes-readable/main.js
+  s_e97cf6980366c2::t_4f86ac3135b02f 381-382
+  s_e97cf6980366c2::t_78631606e4e93c 471-472,477
+  s_e97cf6980366c2::t_c6f5e2d568cdc6 713-721,945-947,952-955,964,967-968,970-971,974-983,1094-1095
+  s_e97cf6980366c2::t_24b81323cfc349 815
+  s_e97cf6980366c2::t_6e8b408a6e6ce9 437-440,465,468-470,473-474,476,562-563,568-576,587,589
+docs/git-panel-design.md
+  s_e97cf6980366c2::t_4f86ac3135b02f 63
+  s_e97cf6980366c2::t_17cba52ebe5d91 84
+RECIPE.md
+  s_e97cf6980366c2::t_4f86ac3135b02f 22,30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e36fbc6e5593d4af4410a61ab1b573c65f161085cd5c6c5f1e0602b73e42024b",
+  "prompts": {},
+  "sessions": {
+    "s_e97cf6980366c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a259b6-821b-70bf-a778-f32f988e31b7",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
