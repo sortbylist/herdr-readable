@@ -128,43 +128,54 @@ export async function show(repo, spec) {
 }
 
 export async function log(repo, ref, limit = 60) {
-  const result = await git(repo, ["log", "--no-color", "--no-show-signature", `--max-count=${limit}`,
-    "--format=%H%x00%h%x00%an%x00%ad%x00%s%x00%D", "--date=short", ...(ref ? [ref] : [])]);
+  // -z separates commits with NUL, so a multi-line body cannot be mistaken for a record.
+  const result = await git(repo, ["log", "--no-color", "--no-show-signature", "-z", `--max-count=${limit}`,
+    "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s%x1f%P%x1f%D%x1f%B", "--date=short", ...(ref ? [ref] : [])]);
   if (result.code !== 0) throw new Error(result.stderr || "git log failed");
-  return result.stdout.split(/\r?\n/).filter(Boolean).map((line) => {
-    const [hash, short, author, date, subject, refs] = line.split("\0");
-    return { hash, short, author, date, subject, refs };
+  return result.stdout.split("\0").filter(Boolean).map((record) => {
+    const [hash, short, author, date, subject, parents, refs, body] = record.split("\x1f");
+    return { hash, short, author, date, subject, refs, parents: parents ? parents.split(" ").filter(Boolean) : [],
+      body: (body ?? "").replace(/\n$/, "") };
   });
 }
 
-export async function commitDetail(repo, hash) {
-  const result = await git(repo, ["show", "-s", "--no-color", "--format=%an%x00%ae%x00%ad%x00%B", "--date=format:%Y-%m-%d %H:%M", hash]);
-  if (result.code !== 0) throw new Error(result.stderr || "git show failed");
-  const [author, email, date, body] = result.stdout.split("\0");
-  return { author, email, date, body: (body ?? "").trim() };
+// Git's empty tree: a root commit is compared against it, everything else against its first parent.
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const commitBase = (commit) => commit.parents?.[0] ?? EMPTY_TREE;
+
+export async function commitFiles(repo, commit) {
+  const result = await git(repo, ["diff", "--name-status", "-z", "--no-renames", commitBase(commit), commit.hash]);
+  if (result.code !== 0) throw new Error(result.stderr || "git diff failed");
+  const fields = result.stdout.split("\0"), files = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    if (!fields[i + 1]) continue;
+    files.push({ path: fields[i + 1], letter: fields[i][0] ?? "M", add: 0, del: 0 });
+  }
+  return files;
+}
+
+export async function commitFileDiff(repo, commit, path) {
+  return git(repo, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+    commitBase(commit), commit.hash, "--", path]);
 }
 
 export async function branchesContaining(repo, hash) {
   const result = await git(repo, ["for-each-ref", `--contains=${hash}`,
-    "--format=%(refname)%00%(symref)%00%(HEAD)%00%(objectname:short)", "refs/heads", "refs/remotes"]);
+    "--format=%(refname)%00%(symref)%00%(HEAD)", "refs/heads", "refs/remotes", "refs/tags"]);
   if (result.code !== 0) throw new Error(result.stderr || "git for-each-ref failed");
-  const local = [], remote = new Map();
+  const local = [], remote = new Map(), tags = [];
   for (const line of result.stdout.split(/\r?\n/)) {
     if (!line) continue;
     const [ref, symref, head] = line.split("\0");
     if (!ref || symref) continue; // origin/HEAD and other symbols point at a branch already listed.
     const parts = ref.split("/");
     if (parts[1] === "heads") local.push({ name: parts.slice(2).join("/"), current: head === "*" });
+    else if (parts[1] === "tags") tags.push(parts.slice(2).join("/"));
     else if (parts[1] === "remotes") {
       const remoteName = parts[2];
       if (!remote.has(remoteName)) remote.set(remoteName, []);
       remote.get(remoteName).push({ name: parts.slice(2).join("/") });
     }
   }
-  return { local, remote: [...remote].map(([name, branches]) => ({ name, branches })) };
-}
-
-export async function tagsContaining(repo, hash) {
-  const result = await git(repo, ["tag", "--contains", hash]);
-  return result.code === 0 ? result.stdout.split(/\r?\n/).filter(Boolean) : [];
+  return { local, remote: [...remote].map(([name, branches]) => ({ name, branches })), tags };
 }
