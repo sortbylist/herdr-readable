@@ -1,0 +1,19 @@
+mods/sheet-tabs-readable/actions.js
+  s_8233068efc6157::t_1f19fbfaa094cd 24-28,66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4b2eb3224729a375ee23da09041c862b9d9c435612620f69989f8e70d053c706",
+  "prompts": {},
+  "sessions": {
+    "s_8233068efc6157": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a25f2f-561f-7545-818f-918c9848b7aa",
+        "model": "unknown"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
