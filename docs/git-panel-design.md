@@ -60,7 +60,7 @@ Git 链接条目打开链接文本预览，Markdown 和图片预览用于对应�
 
 1. **入口和界面**。在 `sheet-tabs-readable` 把显示文案改成 Git，首版保留布局里的 `changes` 节点 ID 和 `changes-readable` mod 名。现有按 Space 记录的打开状态、面板宽度和预览偏好可以继续读取。将现有 Changes 渲染提为 Git 内部视图，复用 `diff-view.js`、`content-find.js` 和预览组件。用宿主 API 验证在当前 App 版本中的加载、隐藏与生命周期。
 2. **扫描与状态**。从单个 `root`、`files` 扩展为按工作树保存状态。候选目录枚举复用 Files 的平台分流思路，通过 `exec(..., { cwd, on })` 在对应机器解析路径。当前 mod 的 `fs/promises` 类型没有 `realpath` 或 `readlink`，首阶段用 Windows PowerShell 和 POSIX 系统能力验证完整路径解析及链接读取。保留文件名空格、换行和特殊字符，采用 NUL 分隔或结构化输出。
-3. **Git 状态与 diff**。使用 `git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch -z --no-renames --untracked-files=all --ignore-submodules=dirty`，解析分支、`XY`、文件模式与未合并状态。子模块内部脏改动由子模块自身的状态返回，父仓库的指针变化仍可见。重命名首版沿用现有新增和删除两条记录。已暂存预览比较 HEAD 与索引（首次提交前按空树比较）；未暂存预览比较索引与工作树；未跟踪文件显示新增内容。状态先到先显示，行数统计随选中文件的 diff 更新。每仓最多显示 1,000 条并标示截断。暂存总数来自完整状态。
+3. **Git 状态与 diff**。使用 `git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch -z --no-renames --untracked-files=all --ignore-submodules=dirty`，解析分支、`XY`、文件模式与未合并状态。子模块内部脏改动由子模块自身的状态返回，父仓库的指针变化仍可见。重命名首版沿用现有新增和删除两条记录。已暂存预览比较 HEAD 与索引（首次提交前按空树比较）；未暂存预览比较索引与工作树；未跟踪文件显示新增内容。状态先到先显示，每仓最多显示 1,000 条并标示截断。暂存总数来自完整状态。
 4. **刷新与隔离**。先用目录元数据显示仓库名称和分支，展开后独立加载改动。窗口活跃且 Changes 可见时，同一时刻最多检查两个工作树。展开的分组每 60 秒刷新，本机最多监听八个展开分组的目录通知。结果按 Space、工作树和预览请求校验。Files 的着色继续走现有流程。
 5. **写操作**。从点击时捕获的工作树和文件项解析操作目标，Git 命令使用参数数组和字面路径，例如 `git --literal-pathspecs add -A -- <path>`、`git --literal-pathspecs reset -- <path>`。取消暂存须覆盖尚无 HEAD 的仓库。旧 Changes 的隐式 `git add -A` 加提交流程替换为 `git commit -m <message>`，只提交所选工作树的索引。提交前刷新并核对目标工作树、分支和暂存内容；发现外部变更先更新预览。每个工作树串行执行面板发起的写操作，结束后重新读取实际状态。冲突或进行中的合并、变基等操作提示到终端处理。
 6. **提交及其分支**。History 只读该工作树的提交（`git rev-list` 或 `git log` 带格式与限制），选中提交后再按需查询包含它的引用：`git --no-optional-locks for-each-ref --contains=<oid> --format='%(refname)%00%(symref)%00%(objectname)%00%(HEAD)' refs/heads refs/remotes`，用 `%(symref)` 过滤掉 `refs/remotes/*/HEAD` 这类符号引用，按 `refs/heads`、远端名、分支名排序。引用由仓库共享，所以另一个工作树检出的本地分支也会列出，并单独标注。查询在选中时串行发起，进行中显示「检查中」，切换选中或提交后丢弃旧结果；结果按 `(工作树, 提交, 引用指纹)` 缓存，引用指纹取 `for-each-ref` 的 refname 与 objectname 列表摘要，变化才重查。实测 6,000 个提交、300 个分支的 Windows 仓库约 0.3 秒，大仓库首次查询更慢但仍可接受；引用数超过上限时显示前 500 个并给出总数。标签用 `git tag --points-at` 单独取。
@@ -81,7 +81,7 @@ Git 链接条目打开链接文本预览，Markdown 和图片预览用于对应�
 - 分组展示：每个工作树一组，组内目录树、折叠、分组标题的暂存/取消暂存；组标题显示分支与改动数。
 - 预览：diff、已暂存/未暂存两份对比切换、Markdown、图片、换行、查找、拖选复制和资源管理器菜单沿用原有能力。
 - 暂存与提交：逐文件与整个工作树的暂存/取消暂存（含首次提交前）、显式提交目标、按工作树保存草稿、提交失败保留草稿；提交只使用索引。
-- History：当前仓库最近 60 条提交（跟随筛选器，无筛选时记住上次的仓库）。提交列表一次 `git log -z` 带回消息与父提交；选中后显示作者、时间、完整消息、改动文件列表、包含该提交的本地/远端分支与标签。分支和标签来自同一次 `for-each-ref --contains`，文件列表用一次 `git diff` 对比父提交（根提交对比空树），结果按提交缓存。点击文件在该栏查看 diff，箭头返回；点分支把历史起点切到该分支。
+- History：当前仓库最近 60 条提交（跟随筛选器，无筛选时记住上次的仓库）。提交列表一次 `git log -z` 带回消息与父提交；选中后显示作者、时间、完整消息、改动文件列表、包含该提交的本地/远端分支与标签。分支和标签来自同一次 `for-each-ref --contains`，文件列表用一次 `git diff` 对比父提交（根提交对比空树），结果按提交缓存。点击文件在该栏查看 diff，与 Changes 共用同一 DiffView、查找和换行，箭头返回；点分支把历史起点切到该分支。
 - 目录链接按真实工作树去重；被 Git 跟踪的链接预览链接文本。
 
 ### 未实现（后续）

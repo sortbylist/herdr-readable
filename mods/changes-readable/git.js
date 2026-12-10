@@ -149,7 +149,7 @@ export async function commitFiles(repo, commit) {
   const fields = result.stdout.split("\0"), files = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     if (!fields[i + 1]) continue;
-    files.push({ path: fields[i + 1], letter: fields[i][0] ?? "M", add: 0, del: 0 });
+    files.push({ path: fields[i + 1], letter: fields[i][0] ?? "M" });
   }
   return files;
 }
