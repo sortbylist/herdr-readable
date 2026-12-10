@@ -113,7 +113,10 @@ if ($recoveryEnabled) {
 
 $layoutName = 'herdr-readable.json'
 $mods = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'mods') -Directory
-$recoveryScripts = Get-ChildItem -LiteralPath (Join-Path $recoverySource 'scripts') -Filter '*.ps1' -File
+$recoveryScripts = Get-ChildItem -LiteralPath (Join-Path $recoverySource 'scripts') -File
+$piAgentDir = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR } else { Join-Path $env:USERPROFILE '.pi\agent' }
+$piExtensions = Join-Path $piAgentDir 'extensions'
+$piRecovery = Join-Path $piExtensions 'herdr-recovery.ts'
 if (Get-Command claude -CommandType Application,ExternalScript -ErrorAction SilentlyContinue) {
     $npm = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue
     if ($npm) {
@@ -136,6 +139,7 @@ foreach ($mod in $mods) {
 foreach ($script in $recoveryScripts) {
     Save-Original (Join-Path $recoveryDir $script.Name) "recovery\$($script.Name)"
 }
+if (Test-Path -LiteralPath (Split-Path -Parent $piExtensions)) { Save-Original $piRecovery 'pi\extensions\herdr-recovery.ts' }
 foreach ($update in $updates) { Save-Original $update.Path $update.Backup }
 if ($recoveryEnabled) {
     Save-Original $coreConfigPath 'core\config.toml'
@@ -156,6 +160,10 @@ foreach ($mod in $mods) {
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "layouts\$layoutName") -Destination (Join-Path $appDir 'layouts') -Force
 foreach ($script in $recoveryScripts) {
     Copy-Item -LiteralPath $script.FullName -Destination $recoveryDir -Force
+}
+if (Test-Path -LiteralPath (Split-Path -Parent $piExtensions)) {
+    $null = New-Item -ItemType Directory -Path $piExtensions -Force
+    Copy-Item -LiteralPath (Join-Path $recoverySource 'scripts\herdr-recovery.ts') -Destination $piRecovery -Force
 }
 Write-Config $settingsPath $appSettings
 foreach ($update in $updates) { Write-Config $update.Path $update.Config }

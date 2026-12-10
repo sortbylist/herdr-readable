@@ -103,7 +103,9 @@ const rows = (previous.scannedAt > scannedAt ? previous.pending : pending).map(r
   argv: row.agent === "codex"
     ? ["pwsh.exe", "-NoLogo", "-NoProfile", "-File", join(recovery, "resume-codex.ps1"), "-Session", row.session,
       ...(row.codexHome ? ["-CodexHome", row.codexHome] : [])]
-    : ["pwsh.exe", "-NoLogo", "-NoProfile", "-File", join(recovery, "launch-agent.ps1"), "-UserResume", "claude", "--resume", row.session],
+    : row.agent === "pi"
+      ? ["pi", "--session", row.session]
+      : ["pwsh.exe", "-NoLogo", "-NoProfile", "-File", join(recovery, "launch-agent.ps1"), "-UserResume", "claude", "--resume", row.session],
 }));
 console.log(JSON.stringify({
   runtime: scan.runtime,

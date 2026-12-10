@@ -47,7 +47,7 @@ Herdr Core 重建终端后，上次仍打开且已识别会话 ID 的 Agent 会�
 
 启动时，`herdr-readable` 会在识别上次会话和清理旧窗格期间暂时留空对应的标签栏和终端区。清理完成后显示新的 PowerShell。
 
-Windows 上的会话列表和归档使用 PowerShell 7、Node.js 及本机 Agent CLI。Codex 通过 Windows 进程和现有会话锁识别已保存的对话，包括安装前已打开且仍在运行的对话。运行 `.\Install.ps1 -EnableRecovery` 可为 Herdr 菜单新建的 Claude Code 会话记录 ID，并清理早期版本安装过的 Herdr 钩子和 PowerShell profile 条目。会话列表使用 Herdr 自己的本地记账文件，CLI 启动无需安装钩子。
+Windows 上的会话列表和归档使用 PowerShell 7、Node.js 及本机 Agent CLI。Codex 通过 Windows 进程和现有会话锁识别已保存的对话，包括安装前已打开且仍在运行的对话；终端同时持有多把用户会话锁时，取最近建立的那把，即当前显示的对话。Claude Code 通过 `claude agents --json` 按终端进程识别会话，运行中换会话也会跟随。Pi 由安装到 `~/.pi/agent/extensions/herdr-recovery.ts` 的扩展记录会话，只在 Herdr 终端里写入。运行 `.\Install.ps1 -EnableRecovery` 可清理早期版本安装过的 Herdr 钩子和 PowerShell profile 条目。会话列表使用 Herdr 自己的本地记账文件，CLI 启动无需安装钩子。
 
 本机 Codex 或 Claude Code 处于 **Idle** 或 **Done** 时，Agents 卡片右下角会显示 **Archive** 操作。只有单个终端的标签也可从顶部标签的右键菜单执行。分屏时可从 Agents 归档对应窗格。Herdr 在空闲时从终端启动参数或恢复检查点确认会话，确认前按钮显示 **Archive unavailable**；确认后点击会立即按普通 **Close** 流程关闭终端，App 确认窗格已移除后在后台归档。归档失败时终端保持关闭，会话仍可在 **Session History → Active** 中重新归档。成功的会话出现在 **Session History → Archived**。Pi 没有原生归档，因此不提供 Archive。
 
