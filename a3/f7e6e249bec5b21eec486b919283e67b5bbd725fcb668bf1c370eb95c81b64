@@ -1,0 +1,20 @@
+mods/sheet-tabs-readable/main.js
+  s_987e848d9c01f7::t_0f3cbf48c13be5 376
+  s_987e848d9c01f7::t_efb12e062ee661 2,64-70,119-161,234,249,251-253,322-328,351-357,363-375
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a3f7e6e249bec5b21eec486b919283e67b5bbd725fcb668bf1c370eb95c81b64",
+  "prompts": {},
+  "sessions": {
+    "s_987e848d9c01f7": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a25f24-cbfa-71c4-8f78-6b1644cc28cf",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
