@@ -50,7 +50,7 @@ export function parseStatus(text) {
 }
 
 export async function readRepo(repo, nestedRoots, windows) {
-  const result = await git(repo, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--no-renames",
+  const result = await git(repo, ["status", "--porcelain=v2", "--branch", "-z", "--no-renames",
     "--untracked-files=all", "--ignore-submodules=dirty"]);
   if (result.code !== 0) throw new Error(result.stderr.trim() || "git status failed");
   const parsed = parseStatus(result.stdout);

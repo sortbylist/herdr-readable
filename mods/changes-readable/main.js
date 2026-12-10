@@ -83,6 +83,7 @@ export default class Git extends View {
     this.status = new Map();
     this.visit = {};
     this.loading = false;
+    this.refreshAgain = false;
     this.discoverAt = 0;
     this.pending = new Set();
     this.due = new Map();
@@ -110,7 +111,7 @@ export default class Git extends View {
     this.truncatedScan = false;
     this.autoOpened = null;
     this.markdown = false;
-    this.history = { commits: [], selected: null, detail: null, branches: null, tags: [], ref: null, loading: false, error: null, at: 0 };
+    this.history = { commits: [], selected: null, detail: null, branches: null, tags: [], ref: null, loading: false, error: null, at: 0, loadedRef: null };
     this.setLines([]);
     this.find.hide();
     this.updateFindTarget();
@@ -172,7 +173,11 @@ export default class Git extends View {
 
   refresh(cx, force = false) {
     const { cwd, on } = location();
-    if (!cwd || this.loading) return;
+    if (!cwd) return;
+    if (this.loading) {
+      if (force) this.refreshAgain = true;
+      return;
+    }
     const visit = this.visit;
     const current = () => this.visit === visit && key() === this.spaceKey;
     this.loading = true;
@@ -187,7 +192,10 @@ export default class Git extends View {
         const found = await discover({ cwd, on, extra: git.addableRoots(this.space), force });
         if (current()) this.applyDiscovery(found, cx);
       } catch (error) {
-        if (current()) this.note = String(error.message ?? error);
+        if (current()) {
+          this.note = String(error.message ?? error);
+          this.discoverAt = Date.now() + 60000;
+        }
       } finally {
         if (current()) {
           this.loading = false;
@@ -306,7 +314,7 @@ export default class Git extends View {
 
   clearHistorySelection() {
     this.historyToken = this.commitToken = null;
-    Object.assign(this.history, { ref: null, selected: null, detail: null, commits: [], loading: false, error: null, at: 0 });
+    Object.assign(this.history, { ref: null, selected: null, detail: null, commits: [], loading: false, error: null, at: 0, loadedRef: null });
   }
 
   toggleLinked(cx) {
@@ -447,6 +455,10 @@ export default class Git extends View {
     this.mode = mode;
     localStorage.setItem("git.mode", mode);
     if (mode === "history") this.loadHistory(cx, true);
+    else {
+      this.due.clear();
+      this.tick(cx);
+    }
     cx.notify();
   }
 
@@ -455,7 +467,9 @@ export default class Git extends View {
     if (!repo) return;
     if (!force && this.history.at && Date.now() - this.history.at < 10000) return;
     const token = this.historyToken = {}, ref = this.history.ref;
-    this.history = { ...this.history, commits: [], loading: true, error: null, at: Date.now() };
+    const sameRef = this.history.loadedRef === ref;
+    this.history = { ...this.history, commits: sameRef ? this.history.commits : [],
+      loading: true, error: null, at: Date.now(), loadedRef: ref };
     cx.spawn(async cx => {
       try {
         const commits = await git.log(repo, ref);
@@ -518,7 +532,7 @@ export default class Git extends View {
   }
 
   async mutate(repo, run, cx) {
-    if (this.busy || this.pending.has(repo.key) || key() !== this.spaceKey) return;
+    if (this.busy || key() !== this.spaceKey) return;
     const visit = this.visit;
     this.busy = true;
     this.note = null;
@@ -551,7 +565,7 @@ export default class Git extends View {
 
   commit(cx) {
     const repo = this.repoFor(this.target), message = this.message.trim();
-    if (!repo || !message || this.busy || this.pending.has(repo.key) || key() !== this.spaceKey || !stagedCount(this.status.get(repo.key))) return;
+    if (!repo || !message || this.busy || key() !== this.spaceKey || !stagedCount(this.status.get(repo.key))) return;
     const visit = this.visit, spaceId = this.space;
     this.busy = true;
     this.note = null;
@@ -560,13 +574,17 @@ export default class Git extends View {
       try {
         const result = await git.commit(repo, message);
         if (result.code !== 0) throw new Error((result.stderr || result.stdout || "").trim() || "git commit failed");
+        let cleared = false;
         if (this.visit === visit && this.target === repo.key && this.message.trim() === message) {
           this.message = "";
           this.input.set_value("");
+          cleared = true;
         }
-        const all = this.drafts(), space = all[spaceId] ?? {};
-        delete space[repo.key];
-        localStorage.setItem("git.drafts", JSON.stringify(all));
+        if (cleared) {
+          const all = this.drafts(), space = all[spaceId] ?? {};
+          delete space[repo.key];
+          localStorage.setItem("git.drafts", JSON.stringify(all));
+        }
       } catch (error) {
         if (this.visit === visit) this.note = String(error.message ?? error);
       } finally {
@@ -639,10 +657,10 @@ export default class Git extends View {
         .child(div().flex_1())
         .when(!closed && Boolean(data && !data.error), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
           .child(String(data.total))))
-        .when(!closed && !this.pending.has(repo.key) && paths.length > 0 && !data?.limited,
+        .when(!closed && paths.length > 0 && !data?.limited,
           el => el.child(action(`git-stage-all-${repo.key}`, "workspace-chrome/plus", "Stage files in this worktree", false, t,
             (_event, cx) => { cx.stop_propagation(); this.mutate(repo, () => git.stageAll(repo, paths), cx); }, 22)))
-        .when(!closed && !this.pending.has(repo.key) && staged > 0,
+        .when(!closed && staged > 0,
           el => el.child(action(`git-unstage-all-${repo.key}`, "workspace-chrome/minus", "Unstage all changes in this worktree", false, t,
             (_event, cx) => { cx.stop_propagation(); this.mutate(repo, () => git.unstageAll(repo), cx); }, 22))));
       if (closed) continue;
@@ -880,7 +898,7 @@ export default class Git extends View {
   footer(t, cx) {
     const repo = this.repoFor(this.target), data = repo ? this.status.get(repo.key) : null;
     const staged = stagedCount(data);
-    const enabled = Boolean(this.message.trim() && repo && staged && !this.busy && !this.pending.has(repo.key));
+    const enabled = Boolean(this.message.trim() && repo && staged && !this.busy);
     const chip = div().id("git-target").h(32).px(8).flex_none().max_w(150).flex().items_center().gap(4)
       .rounded(8).border_1().border_color(t.border).cursor_pointer().hover((style) => style.bg(t.hover))
       .tooltip(repo ? `${repo.root} · ${data?.branch ?? repo.branch} · ${staged} staged` : "Choose a worktree")
