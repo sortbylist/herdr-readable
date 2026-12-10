@@ -1,20 +1,71 @@
 const { execFileSync } = require("node:child_process");
-const { existsSync } = require("node:fs");
+const { existsSync, readFileSync, readdirSync } = require("node:fs");
 const { homedir } = require("node:os");
 const { dirname, join, resolve } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { availableFolder, sessionScopes } = require("./session-folders.cjs");
 
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function commandArguments(argv) {
+  return argv.flatMap(value => {
+    const parts = value.match(/'[^']*'|"[^"]*"|[^\s]+/g) ?? [value];
+    return parts.map(part => part.length > 1 && (
+      (part.startsWith("'") && part.endsWith("'")) || (part.startsWith('"') && part.endsWith('"'))
+    ) ? part.slice(1, -1) : part);
+  });
+}
+
+function argument(argv, name) {
+  const args = commandArguments(argv);
+  const index = args.lastIndexOf(name);
+  return index >= 0 ? args[index + 1] : null;
+}
+
+function claudeConfig() {
+  return process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+}
+
+function claudeSessionFile(session) {
+  const projects = join(claudeConfig(), "projects");
+  if (!existsSync(projects)) return null;
+  for (const entry of readdirSync(projects, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const file = join(projects, entry.name, `${session}.jsonl`);
+    if (existsSync(file)) return file;
+  }
+  return null;
+}
+
+function checkpointClaudeSession(input) {
+  if (!input.address || !input.created || !input.pid || !process.env.LOCALAPPDATA) return null;
+  const file = join(process.env.LOCALAPPDATA, "herdr-session-recovery", "checkpoints",
+    process.env.HC_SESSION || "default", `${input.address}.json`);
+  try {
+    const checkpoint = JSON.parse(readFileSync(file, "utf8"));
+    if (checkpoint.agent === "claude" && checkpoint.created === input.created &&
+        checkpoint.shell === input.pid && uuid.test(checkpoint.session ?? "")) return checkpoint.session;
+  } catch {}
+  return null;
+}
+
+function claudeBinding(input) {
+  const session = argument(input.argv ?? [], "--resume") || argument(input.argv ?? [], "--session-id") ||
+    checkpointClaudeSession(input);
+  if (!uuid.test(session ?? "") || !claudeSessionFile(session)) return { state: "unbound" };
+  return { state: "bound", session, cwd: input.cwd };
+}
+
 async function claudeSessions() {
   const { listSessions } = await import("@anthropic-ai/claude-agent-sdk");
   return (await listSessions({ includeProgrammatic: false }))
-    .filter(session => !session.archived)
     .map(session => ({
       id: session.sessionId,
       cwd: session.cwd,
       title: session.summary,
       createdAt: session.createdAt == null ? null : session.createdAt / 1000,
       updatedAt: session.lastModified / 1000,
+      archived: session.archived === true,
     }));
 }
 
@@ -43,8 +94,34 @@ async function piSessions(folder) {
   throw new Error("Could not find the installed Pi npm package");
 }
 
+async function setArchived(agent, archived, session, target) {
+  if (agent === "claude") {
+    if (!uuid.test(session ?? "")) throw new Error("Invalid Claude Code session ID");
+    const sdk = await import("@anthropic-ai/claude-agent-sdk");
+    await (archived ? sdk.archiveSession : sdk.unarchiveSession)(session, target ? { dir: target } : undefined);
+  } else {
+    throw new Error("Unsupported session history agent");
+  }
+  console.log(JSON.stringify({ archived }));
+}
+
 async function main() {
-  const [agent, folder] = process.argv.slice(2);
+  const [action = "list", ...args] = process.argv.slice(2);
+  if (action === "terminal-session") {
+    const [agent, payload] = args;
+    const input = JSON.parse(payload);
+    const result = agent === "claude" ? claudeBinding(input) : null;
+    if (!result) throw new Error("Unsupported session history agent");
+    console.log(JSON.stringify(result));
+    return;
+  }
+  if (action === "archive" || action === "unarchive") {
+    const [agent, session, target] = args;
+    await setArchived(agent, action === "archive", session, target);
+    return;
+  }
+  const agent = action;
+  const folder = args[0];
   if (agent !== "claude" && agent !== "pi") throw new Error("Unsupported session history agent");
   const sessions = agent === "claude" ? await claudeSessions() : await piSessions(folder);
   for (const session of sessions) {
