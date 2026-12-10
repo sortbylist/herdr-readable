@@ -1,0 +1,28 @@
+mods/desktop-toast/README.md
+  s_20f138a86feba0::t_f64b1730c9c617 3
+mods/desktop-toast/notify.ps1
+  s_20f138a86feba0::t_54d6b51c4cb219 169
+mods/desktop-toast/card.ps1
+  s_20f138a86feba0::t_54d6b51c4cb219 57
+  s_20f138a86feba0::t_e27a8426e9ffcc 78,87-98,100-110,112-113
+  s_20f138a86feba0::t_e922f9cc446a06 99
+mods/desktop-toast/main.js
+  s_20f138a86feba0::t_f64b1730c9c617 49-51,54-57,64-66
+  s_20f138a86feba0::t_58d40a39e4abe1 4,72-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8770aa1ac8563cbf43a8c79b63eb7b4ea443b697acd64d9a26e4b62a78606a73",
+  "prompts": {},
+  "sessions": {
+    "s_20f138a86feba0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25873-6893-79c1-ab01-ba38290e1317",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
