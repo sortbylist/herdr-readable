@@ -54,7 +54,7 @@ function New-ToastWindow {
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False"
-        ResizeMode="NoResize" Width="408" Height="106"
+        ResizeMode="NoResize" Width="408" SizeToContent="Height"
         WindowStartupLocation="Manual" FontFamily="Segoe UI, Microsoft YaHei UI"
         UseLayoutRounding="True">
   <Window.Resources>
@@ -75,38 +75,42 @@ function New-ToastWindow {
       </Setter>
     </Style>
   </Window.Resources>
-  <Border x:Name="Card" Margin="8" CornerRadius="10" BorderThickness="1" Padding="14,10">
+  <Border x:Name="Card" Margin="8" CornerRadius="10" BorderThickness="1" Padding="14,8">
     <Border.Effect>
       <DropShadowEffect BlurRadius="18" ShadowDepth="2" Direction="270" Opacity="0.20" Color="#000000"/>
     </Border.Effect>
     <Grid>
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
-      <Grid x:Name="IconHost" Grid.Column="0" Width="18" Height="18"
-            VerticalAlignment="Top" Margin="0,1,10,0">
-        <Border x:Name="Dot" Width="8" Height="8" CornerRadius="4"
-                HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        <Image x:Name="IconImage" Stretch="Uniform" Visibility="Collapsed"/>
-        <Border x:Name="StatusDot" Width="7" Height="7" CornerRadius="3.5"
-                HorizontalAlignment="Right" VerticalAlignment="Top"
-                BorderThickness="1.5" Visibility="Collapsed"/>
-      </Grid>
-      <StackPanel Grid.Column="1" Margin="0,0,10,0" VerticalAlignment="Top">
-        <TextBlock x:Name="TitleText" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-        <StackPanel x:Name="MetaRow" Orientation="Horizontal" Margin="0,3,0,0">
-          <Border x:Name="StatusBadge" CornerRadius="4" Padding="5,1" Margin="0,0,6,0"
-                  VerticalAlignment="Center" Visibility="Collapsed">
-            <TextBlock x:Name="StatusText" FontSize="11" FontWeight="SemiBold"/>
-          </Border>
-          <TextBlock x:Name="SpaceText" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <Grid VerticalAlignment="Center" Margin="0,0,10,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Grid x:Name="IconHost" Width="18" Height="18" VerticalAlignment="Top" Margin="0,1,10,0">
+          <Border x:Name="Dot" Width="8" Height="8" CornerRadius="4"
+                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Image x:Name="IconImage" Stretch="Uniform" Visibility="Collapsed"/>
+          <Border x:Name="StatusDot" Width="7" Height="7" CornerRadius="3.5"
+                  HorizontalAlignment="Right" VerticalAlignment="Top"
+                  BorderThickness="1.5" Visibility="Collapsed"/>
+        </Grid>
+        <StackPanel Grid.Column="1">
+          <TextBlock x:Name="TitleText" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <StackPanel x:Name="MetaRow" Orientation="Horizontal" Margin="0,3,0,0">
+            <Border x:Name="StatusBadge" CornerRadius="4" Padding="5,1" Margin="0,0,6,0"
+                    VerticalAlignment="Center" Visibility="Collapsed">
+              <TextBlock x:Name="StatusText" FontSize="11" FontWeight="SemiBold"/>
+            </Border>
+            <TextBlock x:Name="SpaceText" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+          <TextBlock x:Name="BodyText" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap" MaxHeight="32"
+                     TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
         </StackPanel>
-        <TextBlock x:Name="BodyText" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap" MaxHeight="32"
-                   TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
-      </StackPanel>
-      <StackPanel Grid.Column="2" Orientation="Vertical" VerticalAlignment="Center" MinWidth="80">
+      </Grid>
+      <StackPanel Grid.Column="1" Orientation="Vertical" VerticalAlignment="Center" MinWidth="80">
         <Button x:Name="ViewButton" Content="View" FontSize="12" Foreground="#FFFFFF" Margin="0,0,0,3"/>
         <Button x:Name="DismissButton" Content="Dismiss" FontSize="12" Background="Transparent"/>
       </StackPanel>

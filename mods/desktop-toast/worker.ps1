@@ -197,7 +197,6 @@ function Add-Card($payload, [string]$id) {
     $toast.ViewButton.Tag = $card
     $toast.DismissButton.Tag = $card
     $toast.ViewButton.Add_Click({ param($sender, $event) Close-Card $sender.Tag $true })
-    $toast.Card.Add_MouseLeftButtonUp({ param($sender, $event) Close-Card $sender.Tag $true })
     $toast.DismissButton.Add_Click({ param($sender, $event) Close-Card $sender.Tag $false })
     $toast.Window.Add_Closed({ param($sender, $event) Remove-Card $sender.Tag })
     $toast.Window.Add_PreviewKeyDown({

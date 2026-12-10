@@ -1,6 +1,6 @@
 # Herdr 桌面提醒
 
-Herdr 在后台或最小化时，`herdr-readable` 用 PowerShell 和 WPF 在 Windows 主屏幕右上角显示符合条件的桌面通知。卡片出现时保留当前应用的焦点。点 **View** 或卡片正文会尝试激活发出通知的 Herdr 窗口。带跳转动作的通知也会执行原有动作。点 **Dismiss** 关闭卡片。
+Herdr 在后台或最小化时，`herdr-readable` 用 PowerShell 和 WPF 在 Windows 主屏幕右上角显示符合条件的桌面通知。卡片出现时保留当前应用的焦点。点 **View** 会尝试激活发出通知的 Herdr 窗口；卡片正文不响应点击。带跳转动作的通知也会执行原有动作。点 **Dismiss** 关闭卡片。
 
 ## 方案 A · PowerShell 与 WPF
 
