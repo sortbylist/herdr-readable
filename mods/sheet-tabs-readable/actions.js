@@ -70,8 +70,11 @@ function runAction(action, source) {
     }
     folder = override ? `${space.folder.replace(/[/\\]+$/, "")}/${override}` : space.folder;
   }
+  // -Command prints nothing about itself, so echo it above the output, escaped as one PowerShell string.
+  const shown = action.command.replace(/'/g, "''");
   const argv = nativeWindows
-    ? [interpreter, "-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", action.command]
+    ? [interpreter, "-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command",
+      `Write-Host '${shown}' -ForegroundColor DarkGray; ${action.command}`]
     : ["sh", "-c", action.command];
   run("terminal.open", { argv, name: action.name, place: action.place ?? "tab", ...(folder ? { folder } : {}) });
   const key = actionStore(space.id);
