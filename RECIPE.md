@@ -29,7 +29,7 @@
 
 模块通过 `exec` 执行 Git，按需执行 Windows PowerShell 或 `sh` 列目录。Files 和 Changes 通过 `readTextFile` 读取用户工作目录内的文件，通过 `watchFolder` 观察改动。侧栏通过 `hc` 查询机器、终端或更新置顶标签。打开历史面板时经 Node.js 读取本机历史：Codex 使用 `thread/list` 和 `thread/archive`，Claude Code 使用 Agent SDK 的列表和归档 API，Pi 只读取 SessionManager 列表。列表会检查原始工作目录是否存在。Explorer 启动器调用本机 Windows Shell 打开目录或选中文件。模块源码没有独立的网络请求。
 
-`recovery/` 收录 Windows 安装模板和 PowerShell 脚本。Codex 通过 Windows Restart Manager 只读查询会话锁和进程归属，并从会话文件首条元数据辨识用户对话。启用 `-EnableRecovery` 后，Herdr 菜单可为新建的 Claude Code 对话指定并登记会话 ID。会话绑定保存在 `%LOCALAPPDATA%\herdr-session-recovery\previous-sessions`，显示状态存在模块自己的本地存储。Space、Tab 和窗格由 Core 保存。Archive 复用普通关闭命令；App 从终端参数或恢复检查点预取 Codex/Claude Code 会话，点击后立即关闭终端，并由 Agents 列表的后台队列在确认窗格移除后归档。直接复制布局和模块时，Codex 历史仍可以用原生 `resume` 打开会话。
+`recovery/` 收录 Windows 安装模板和 PowerShell 脚本。Codex 通过 Windows Restart Manager 只读查询会话锁和进程归属，并从会话文件首条元数据辨识用户对话；同一终端有多把有效用户锁时按锁文件创建时间取最新的一把，归档仍要求唯一。Claude Code 用 `claude agents --json` 把终端前台进程匹配到会话，启动 checkpoint 作为旧版本的回退。Pi 由 `herdr-recovery.ts` 扩展在 `session_start` 时登记会话文件，安装脚本把它复制到 Pi 的全局扩展目录，非 Herdr 环境不写入。会话绑定保存在 `%LOCALAPPDATA%\herdr-session-recovery\previous-sessions`，显示状态存在模块自己的本地存储。Space、Tab 和窗格由 Core 保存。Archive 复用普通关闭命令；App 从终端参数或恢复检查点预取 Codex/Claude Code 会话，点击后立即关闭终端，并由 Agents 列表的后台队列在确认窗格移除后归档。直接复制布局和模块时，Codex 历史仍可以用原生 `resume` 打开会话。
 
 ## Watch out
 

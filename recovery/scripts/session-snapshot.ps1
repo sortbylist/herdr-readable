@@ -20,15 +20,30 @@ function Get-TerminalIdentity($Terminal) {
     if ($shell) { "$($Terminal.created_ms):$($Terminal.pid):$($shell.StartTime.ToUniversalTime().Ticks)" }
 }
 
-function Get-ClaudeSessionFile($Checkpoint) {
+function Get-ClaudeSessionFile([string] $Session) {
     $config = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' }
     $projects = Join-Path $config 'projects'
     if (![IO.Directory]::Exists($projects)) { return }
     $matches = @(Get-ChildItem -LiteralPath $projects -Directory | ForEach-Object {
-        $file = Join-Path $_.FullName "$($Checkpoint.session).jsonl"
+        $file = Join-Path $_.FullName "$Session.jsonl"
         if ([IO.File]::Exists($file)) { $file }
     })
     if ($matches.Count -eq 1) { $matches[0] }
+}
+
+$claudeAgents = $null
+function Get-ClaudeAgent([int] $Owner) {
+    if ($null -eq $script:claudeAgents) {
+        $script:claudeAgents = @{}
+        try {
+            foreach ($entry in @(& claude agents --json 2>$null | ConvertFrom-Json)) {
+                if ($entry.kind -eq 'interactive' -and $entry.pid -and $entry.sessionId) {
+                    $script:claudeAgents[[int]$entry.pid] = $entry
+                }
+            }
+        } catch {}
+    }
+    $script:claudeAgents[$Owner]
 }
 
 $status = Get-CoreJson server status
@@ -76,15 +91,43 @@ foreach ($item in $listing.terminals) {
         if ($null -eq $parents) { $parents = Get-HerdrProcessTree }
         $homePath = if ($matchingCheckpoint) { $checkpoint.codexHome }
         $sessions = @(Find-HerdrCodexSession $terminal $homePath $parents $locksByHome)
+        if ($sessions.Count -gt 1) {
+            # Resuming a thread recreates its lock, so the newest lock belongs to the thread on screen.
+            $sessions = @($sessions | Sort-Object -Property lockCreated -Descending)
+            $sessions = if ($sessions[0].lockCreated -eq $sessions[1].lockCreated) { @() } else { @($sessions[0]) }
+        }
         if ($sessions.Count -eq 1) { $saved = $sessions[0] }
-    } elseif ($terminal.status.app -in @('claude-code','claude') -and $matchingCheckpoint -and $checkpoint.agent -eq 'claude' -and
-        $checkpoint.session -match '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$') {
-        $owner = Get-Process -Id $checkpoint.owner -ErrorAction SilentlyContinue
-        if ($owner -and [string]$owner.StartTime.ToUniversalTime().Ticks -eq $checkpoint.ownerStarted) {
-            $file = Get-ClaudeSessionFile $checkpoint
-            if ($file) {
-                $saved = [pscustomobject]@{ agent = 'claude'; session = $checkpoint.session; folder = $checkpoint.folder; file = $file }
+    } elseif ($terminal.status.app -in @('claude-code','claude')) {
+        $session = $null
+        $folder = $null
+        $file = $null
+        $agent = if ($terminal.foreground.pid) { Get-ClaudeAgent ([int]$terminal.foreground.pid) }
+        if ($agent -and $agent.sessionId -match '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$') {
+            $file = Get-ClaudeSessionFile $agent.sessionId
+            if ($file) { $session = $agent.sessionId; $folder = $agent.cwd }
+        }
+        if (!$session -and $matchingCheckpoint -and $checkpoint.agent -eq 'claude' -and
+            $checkpoint.session -match '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$') {
+            $owner = Get-Process -Id $checkpoint.owner -ErrorAction SilentlyContinue
+            if ($owner -and [string]$owner.StartTime.ToUniversalTime().Ticks -eq $checkpoint.ownerStarted) {
+                $file = Get-ClaudeSessionFile $checkpoint.session
+                if ($file) { $session = $checkpoint.session; $folder = $checkpoint.folder }
             }
+        }
+        if ($session) {
+            $saved = [pscustomobject]@{ agent = 'claude'; session = $session; folder = $folder; file = $file }
+        }
+    } elseif ($terminal.status.app -eq 'pi' -and $checkpoint -and $checkpoint.agent -eq 'pi' -and
+        $checkpoint.session -and [IO.File]::Exists([string]$checkpoint.file) -and $checkpoint.pid) {
+        # The Pi extension records the session it opened; trust it only while that process sits under this terminal.
+        if ($null -eq $parents) { $parents = Get-HerdrProcessTree }
+        $ancestor = $parents[[int]$checkpoint.pid]
+        for ($depth = 0; $ancestor -and $depth -lt 16; $depth++) {
+            if ($ancestor.ProcessId -eq $terminal.pid) {
+                $saved = [pscustomobject]@{ agent = 'pi'; session = $checkpoint.session; folder = $checkpoint.folder; file = $checkpoint.file }
+                break
+            }
+            $ancestor = $parents[[int]$ancestor.ParentProcessId]
         }
     }
     if ($saved) {

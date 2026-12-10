@@ -55,7 +55,7 @@ public static class HerdrCodexLocks {
     foreach ($file in Get-ChildItem -LiteralPath $directory -File -Filter '*.lock' -ErrorAction SilentlyContinue) {
         if ($file.BaseName -notmatch '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$') { continue }
         foreach ($ownerId in [HerdrCodexLocks]::Owners($file.FullName)) {
-            [pscustomobject]@{ session = $file.BaseName; owner = $ownerId }
+            [pscustomobject]@{ session = $file.BaseName; owner = $ownerId; created = $file.CreationTimeUtc.Ticks }
         }
     }
 }
@@ -85,7 +85,7 @@ function Find-HerdrCodexSession($Terminal, [string] $CodexHome, $Parents, $Locks
                 $saved = Get-HerdrCodexSessionFile $CodexHome $lock.session
                 if ($started -and $saved) {
                     [pscustomobject]@{ terminal = $Terminal.address; created = $Terminal.created_ms; shell = $Terminal.pid
-                        agent = 'codex'; session = $lock.session; owner = $lock.owner
+                        agent = 'codex'; session = $lock.session; owner = $lock.owner; lockCreated = $lock.created
                         ownerStarted = [string]$started.ToUniversalTime().Ticks; codexHome = $CodexHome
                         folder = $saved.folder; file = $saved.file }
                 }

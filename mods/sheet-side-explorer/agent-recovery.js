@@ -4,7 +4,7 @@ const storageKey = "agents.recoveryDisplay";
 const RECOVERY_VIEW = "herdr-readable.terminal-recovery";
 const localAddress = address => /^t[0-9a-z]+$/.test(address ?? "");
 const ready = () => machines().some(machine => !machine.name && machine.layout === "ready");
-const supported = new Map([["codex", "codex"], ["claude", "claude"], ["claude-code", "claude"]]);
+const supported = new Map([["codex", "codex"], ["claude", "claude"], ["claude-code", "claude"], ["pi", "pi"]]);
 const powershellCommand = argv => `& ${argv.map(arg => `'${arg.replaceAll("'", "''")}'`).join(" ")}`;
 
 function matchesLaunch(terminal, request) {
@@ -187,7 +187,7 @@ export class AgentRecovery {
       const tab = space.tabs.find(tab => tab.id === session.tab);
       const saved = this.display[session.terminal];
       const display = saved?.kind === session.agent ? saved : {};
-      const name = session.agent === "codex" ? "Codex" : "Claude Code";
+      const name = session.agent === "codex" ? "Codex" : session.agent === "pi" ? "Pi" : "Claude Code";
       const resumeName = tab?.named ? tab.name : session.tabName ?? null;
       return [{
         address: `resume:${session.key}`, space: space.id, space_name: space.name, tab: session.tab,
