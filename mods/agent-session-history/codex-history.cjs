@@ -60,7 +60,7 @@ function send(message) {
 
 function list(cursor) {
   send({ id: 2, method: "thread/list", params: {
-    limit: 50, sortKey: "updated_at", modelProviders: [], currentAccountOnly: true, archived, cursor,
+    limit: 100, sortKey: "updated_at", modelProviders: [], currentAccountOnly: true, archived, cursor,
     sourceKinds: ["cli", "vscode", "exec", "appServer", "unknown"],
   } });
 }

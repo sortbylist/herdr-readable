@@ -10,9 +10,14 @@ const pad = value => String(value).padStart(2, "0");
 const rowHeight = 44;
 const visibleRows = 7;
 const pageSize = 50;
+const cacheLifetime = 30_000;
+const preloadDelay = 250;
 const historyScript = (agent = "codex") => `${appHome()}/mods/${mod}/${agent === "codex" ? "codex-history" : "local-history"}.cjs`;
 const filters = [["active", "Active"], ["archived", "Archived"]];
+const archiveAgents = new Set(["codex", "claude"]);
 const allScope = ["all", "All", "All sessions on this machine"];
+const historyCache = new Map();
+const historyRevisions = new Map();
 
 function localTime(seconds) {
   if (!Number.isFinite(seconds)) return "—";
@@ -27,6 +32,10 @@ export default class AgentSessionHistory extends View {
     if (!this.target.picker) return;
     this.agents = [];
     this.sessions = [];
+    this.cache = historyCache;
+    this.loads = new Map();
+    this.revisions = historyRevisions;
+    this.preloadFor = null;
     this.at = 0;
     this.page = 0;
     this.query = "";
@@ -70,65 +79,154 @@ export default class AgentSessionHistory extends View {
     const agent = agents.find(agent => agent.key === this.agent?.key)
       ?? agents.find(agent => agent.key === "codex") ?? agents[0];
     if (agent?.key !== this.agent?.key) this.selectAgent(agent, cx);
-    else if (agent) this.agent = agent;
+    else if (agent) {
+      this.agent = agent;
+      this.preload(cx);
+    }
     else this.message = "No supported agents installed";
     cx.notify();
   }
 
   selectAgent(agent, cx) {
-    if (this.archivePending) return;
+    if (this.archivePending || !agent || agent.key === this.agent?.key) return;
     this.agent = agent;
     this.pasteOpen = false;
-    this.archiveChoice = null;
     this.sessionMenu = null;
     this.undoSession = null;
     this.actionError = "";
-    this.sessions = [];
+    this.refreshError = "";
     this.message = "";
     this.inline = Boolean(agent) && !this.target.machine && window()?.platform === "windows";
     this.listFailed = false;
     const request = this.request = {};
     if (!this.inline) {
+      this.sessions = [];
+      this.scopes = [allScope];
+      this.scope = "all";
+      this.launcher = undefined;
       this.handle.focus();
       cx.notify();
       return;
     }
     this.input.focus();
     cx.timer.after(120, () => { if (request === this.request) this.input.focus(); });
-    this.message = `Loading ${agent.name} sessions…`;
+    const cacheKey = this.cacheKey(agent);
+    const cached = this.cache.get(cacheKey);
+    if (cached) {
+      this.applySessionData(cached.launcher, cached.sessions, cached.scopes, cx, true);
+      if (Date.now() - cached.at >= cacheLifetime) this.loadAgent(agent, cx, false);
+    } else {
+      this.sessions = [];
+      this.scopes = [allScope];
+      this.scope = "all";
+      this.launcher = undefined;
+      this.message = `Loading ${agent.name} sessions…`;
+      cx.notify();
+      this.loadAgent(agent, cx, true);
+    }
+    this.preload(cx);
+  }
+
+  preload(cx) {
+    if (!this.inline || !this.agents.length) return;
+    const signature = this.agents.map(agent => agent.key).join("\n");
+    if (this.preloadFor === signature) return;
+    this.preloadFor = signature;
+    cx.timer.after(preloadDelay, cx => {
+      if (!this.inline) return;
+      cx.spawn(async cx => {
+        const agents = this.agents.filter(agent => agent.key !== this.agent?.key)
+          .sort((left, right) => (left.key === "codex") - (right.key === "codex"));
+        for (const agent of agents) {
+          const cached = this.cache.get(this.cacheKey(agent));
+          if (cached && Date.now() - cached.at < cacheLifetime) continue;
+          try {
+            await this.loadAgent(agent, cx, false);
+          } catch {}
+        }
+      });
+    });
+  }
+
+  cacheKey(agent) {
+    const key = typeof agent === "string" ? agent : agent.key;
+    return JSON.stringify([this.target.machine ?? null, this.target.folder ?? null, key]);
+  }
+
+  scopeOptions(scopes) {
+    const options = [];
+    if (scopes.cwd) options.push(["cwd", "CWD", `Sessions started in ${this.target.folder}`]);
+    if (scopes.repo) options.push(["repo", "Repo", "This Git repository, including its linked worktrees"]);
+    options.push(allScope);
+    return options;
+  }
+
+  applySessionData(launcher, sessions, scopes, cx, reset) {
+    this.launcher = launcher;
+    this.sessions = sessions;
+    this.scopes = this.scopeOptions(scopes);
+    if (!this.scopes.some(([key]) => key === this.scope)) this.scope = scopes.cwd ? "cwd" : "all";
+    this.sortSessions();
+    this.message = "";
+    this.refreshError = "";
+    this.listFailed = false;
+    if (reset) {
+      this.resetSelection(cx);
+      return;
+    }
+    const count = this.rows().length;
+    this.page = Math.min(this.page, Math.max(0, Math.ceil(count / pageSize) - 1));
+    const pageLength = Math.min(pageSize, Math.max(0, count - this.page * pageSize));
+    this.at = Math.min(this.at, Math.max(0, pageLength - 1));
     cx.notify();
+  }
+
+  loadAgent(agent, cx, reset) {
+    const key = agent.key;
+    const cacheKey = this.cacheKey(agent);
+    const existing = this.loads.get(key);
+    if (existing) {
+      existing.reset ||= reset;
+      return existing.promise;
+    }
+    if (!this.inline) return Promise.resolve();
+    const revision = this.revisions.get(cacheKey) ?? 0;
+    const load = { reset, promise: null, resolve: null };
+    load.promise = new Promise(resolve => { load.resolve = resolve; });
+    this.loads.set(key, load);
     cx.spawn(async cx => {
       try {
         const result = await exec("node", [historyScript(agent.key), agent.key === "codex" ? "list" : agent.key,
           this.target.folder ?? ""], { timeout: 28000 });
-        if (request !== this.request) return;
         if (result.code !== 0) throw new Error("Could not read sessions");
         const { launcher, sessions, scopes } = JSON.parse(result.stdout);
-        this.launcher = launcher;
-        this.sessions = sessions;
-        this.scopes = [];
-        if (scopes.cwd) this.scopes.push(["cwd", "CWD", `Sessions started in ${this.target.folder}`]);
-        if (scopes.repo) this.scopes.push(["repo", "Repo", "This Git repository, including its linked worktrees"]);
-        this.scopes.push(allScope);
-        this.scope = scopes.cwd ? "cwd" : "all";
-        this.sortSessions();
-        this.message = "";
+        if ((this.revisions.get(cacheKey) ?? 0) !== revision) return;
+        this.cache.set(cacheKey, { launcher, sessions, scopes, at: Date.now() });
+        if (this.agent?.key === key) this.applySessionData(launcher, sessions, scopes, cx, load.reset);
       } catch {
-        if (request !== this.request) return;
-        this.message = `Could not load ${agent.name} sessions`;
-        this.listFailed = true;
-        this.handle.focus();
+        if (this.agent?.key === key) {
+          if (this.cache.has(cacheKey)) this.refreshError = `Could not refresh ${agent.name} sessions`;
+          else {
+            this.message = `Could not load ${agent.name} sessions`;
+            this.listFailed = true;
+            this.handle.focus();
+          }
+          cx.notify();
+        }
+      } finally {
+        this.loads.delete(key);
+        load.resolve();
       }
-      this.resetSelection(cx);
     });
+    return load.promise;
   }
 
   resetSelection(cx, page = 0) {
     this.at = 0;
     this.page = page;
-    this.archiveChoice = null;
     this.sessionMenu = null;
     this.actionError = "";
+    this.refreshError = "";
     if (this.rows().length) this.scroll.scroll_to_item(0);
     cx.notify();
   }
@@ -161,7 +259,7 @@ export default class AgentSessionHistory extends View {
     return this.sessions.filter(session => {
       if (this.scope === "cwd" && !session.sameCwd) return false;
       if (this.scope === "repo" && !session.sameRepo) return false;
-      if (this.agent?.key === "codex" && session.archived !== (this.filter === "archived")) return false;
+      if (archiveAgents.has(this.agent?.key) && session.archived !== (this.filter === "archived")) return false;
       if (!words.length) return true;
       const text = `${session.title} ${session.cwd} ${session.id}`.toLowerCase();
       return words.every(word => text.includes(word));
@@ -176,14 +274,12 @@ export default class AgentSessionHistory extends View {
       return;
     }
     if (!session) return;
-    this.archiveChoice = null;
     this.sessionMenu = null;
     this.actionError = "";
-    if (!session.folderAvailable) {
+    if (archiveAgents.has(this.agent.key) && session.archived) {
+      this.setArchived(session, false, cx);
+    } else if (!session.folderAvailable) {
       this.actionError = "The original working folder is unavailable.";
-      cx.notify();
-    } else if (session.archived) {
-      this.archiveChoice = session;
       cx.notify();
     } else if (this.agent.key === "codex") {
       this.resumeCodex(session, cx);
@@ -207,27 +303,33 @@ export default class AgentSessionHistory extends View {
     this.openTerminal(session.title, session.cwd, argv, cx);
   }
 
-  setArchived(session, archived, cx, resume = false) {
+  setArchived(session, archived, cx) {
+    if (!archiveAgents.has(this.agent?.key)) return;
     if (this.archivePending || session.archived === archived) return;
+    const agent = this.agent?.key;
     const action = this.archivePending = archived ? "archive" : "unarchive";
     this.sessionMenu = null;
     this.actionError = "";
     cx.notify();
     cx.spawn(async cx => {
       try {
-        const result = await exec("node", [historyScript(), action, session.id], { timeout: 28000 });
+        const args = agent === "codex"
+          ? [historyScript(), action, session.id]
+          : [historyScript(agent), action, agent, session.id, session.cwd ?? ""];
+        const result = await exec("node", args, { timeout: 28000 });
         if (result.code !== 0 || JSON.parse(result.stdout).archived !== archived) {
           throw new Error("Could not update archive status");
         }
         session.archived = archived;
+        const cacheKey = this.cacheKey(agent);
+        this.revisions.set(cacheKey, (this.revisions.get(cacheKey) ?? 0) + 1);
+        const cached = this.cache.get(cacheKey);
+        if (cached) cached.at = Date.now();
         if (archived || this.undoSession === session) this.undoSession = archived ? session : null;
         const lastPage = Math.max(0, Math.ceil(this.rows().length / pageSize) - 1);
         this.resetSelection(cx, Math.min(this.page, lastPage));
-        if (resume) this.resumeCodex(session, cx);
       } catch {
-        this.actionError = archived
-          ? "Could not archive this session. If it’s open in Codex, close it and try again."
-          : "Could not unarchive this session.";
+        this.actionError = archived ? "Could not archive this session." : "Could not unarchive this session.";
       } finally {
         this.archivePending = null;
         cx.notify();
@@ -243,7 +345,6 @@ export default class AgentSessionHistory extends View {
       .cursor_pointer().hover(style => style.bg(t.hover))
       .on_click((_event, cx) => {
         if (this.archivePending) return;
-        this.archiveChoice = null;
         this.actionError = "";
         this.sessionMenu = this.sessionMenu === session ? null : session;
         cx.notify();
@@ -272,7 +373,8 @@ export default class AgentSessionHistory extends View {
 
   renderPicker(t) {
     const rows = this.rows();
-    const canArchive = this.agent?.key === "codex";
+    const supportsArchive = archiveAgents.has(this.agent?.key);
+    const showSessionMenu = supportsArchive && this.filter !== "archived";
     const pageCount = Math.ceil(rows.length / pageSize);
     const start = this.page * pageSize;
     const pageRows = rows.slice(start, start + pageSize);
@@ -287,11 +389,10 @@ export default class AgentSessionHistory extends View {
         .on_click((_event, cx) => this.sortBy(key, cx));
     };
     const label = this.agent ? `${this.agent.name} sessions` : "Session history";
-    const archiveChoice = this.archiveChoice;
     const undoSession = this.undoSession;
     const archivePending = this.archivePending;
     const feedback = archivePending ? (archivePending === "archive" ? "Archiving…" : "Unarchiving…")
-      : this.actionError || archiveChoice?.title || (undoSession ? `Archived · ${undoSession.title}` : "");
+      : this.actionError || this.refreshError || (undoSession ? `Archived · ${undoSession.title}` : "");
     const viewport = Math.min(pageRows.length, feedback ? visibleRows - 1 : visibleRows) * rowHeight;
     const filterButton = (id, text, selected, onSelect) => div().id(id).px(7).py(3).rounded(5)
       .text_size(11.5).cursor_pointer().text_color(t.muted)
@@ -310,10 +411,9 @@ export default class AgentSessionHistory extends View {
         })).child(text);
     return v_flex().id("session-history").track_focus(this.handle).w_full().max_h(478).p(18).gap(8).bg(t.popover)
       .on_key_down((event, cx) => {
-        if (event.key === "escape" && (this.pasteOpen || this.sessionMenu || this.archiveChoice)) {
+        if (event.key === "escape" && (this.pasteOpen || this.sessionMenu)) {
           this.pasteOpen = false;
           this.sessionMenu = null;
-          if (!this.archivePending) this.archiveChoice = null;
           cx.notify();
         } else if (event.key === "escape") {
           if (!this.archivePending) closeOverlay(this.target.overlay);
@@ -351,7 +451,7 @@ export default class AgentSessionHistory extends View {
       .when(this.inline && !this.message, el => el.child(h_flex().items_center().gap(5).flex_none().px(4)
         .children(this.scopes.map(([key, text, tip]) => filterButton(`history-scope-${key}`, text,
           this.scope === key, () => { this.scope = key; }).tooltip(tip)))
-        .when(canArchive, el => el.child(h_flex().gap(5).ml(4).pl(8).border_l_1().border_color(t.border)
+        .when(supportsArchive, el => el.child(h_flex().gap(5).ml(4).pl(8).border_l_1().border_color(t.border)
           .children(filters.map(([key, text]) => filterButton(`history-filter-${key}`, text,
             this.filter === key, () => { this.filter = key; })))))
         .child(div().flex_1())
@@ -366,7 +466,7 @@ export default class AgentSessionHistory extends View {
         .child(h_flex().flex_none().px(10).gap(10).items_center()
           .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.dim).child("Session"))
           .child(heading("createdAt", "Started")).child(heading("updatedAt", "Last updated"))
-          .when(canArchive, el => el.child(div().w(26).flex_none())))
+          .when(showSessionMenu, el => el.child(div().w(26).flex_none())))
         .child(v_flex().id("history-results").w_full().h(viewport).flex_none()
           .overflow_y_scrollbar().track_scroll(this.scroll)
           .children(pageRows.map((session, index) => h_flex().id(`history-session-${session.id}`).h(rowHeight).flex_none()
@@ -374,20 +474,24 @@ export default class AgentSessionHistory extends View {
             .when(this.at === index, el => el.bg(t.selected)).hover(el => el.bg(t.hover))
             .child(h_flex().id(`history-open-${session.id}`).flex_1().min_w(0).h_full().items_center().gap(10).cursor_pointer()
               .tooltip(`${session.title}\n${session.cwd}\n${session.id}`)
-              .on_click((_event, cx) => this.choose(session, cx))
+              .on_click((_event, cx) => {
+                if (this.archivePending) return;
+                this.at = index;
+                this.choose(session, cx);
+              })
               .child(v_flex().flex_1().min_w(0).gap(2)
                 .child(div().truncate().text_size(13).text_color(t.foreground).child(session.title))
                 .child(div().truncate().text_size(11).text_color(t.dim).child(
-                  `${session.archived ? "Archived · " : ""}${session.folderAvailable ? "" : "Folder unavailable · "}${session.cwd ?? ""}`)))
+                  `${archiveAgents.has(this.agent?.key) && session.archived ? "Archived · " : ""}${session.folderAvailable ? "" : "Folder unavailable · "}${session.cwd ?? ""}`)))
               .child(position(localTime(session.createdAt))).child(position(localTime(session.updatedAt), t.muted)))
-            .when(canArchive, el => el.child(this.archiveMenu(session, t)))))))
+            .when(showSessionMenu, el => el.child(this.archiveMenu(session, t)))))))
       .when(Boolean(feedback), el => el.child(h_flex().flex_none().h(30).items_center().gap(8).px(6)
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(this.actionError ? t.ansi1 : t.dim)
           .child(feedback))
-        .when(!archivePending && Boolean(archiveChoice || undoSession), el => el.child(div().id("history-unarchive").px(8).py(5).rounded(5)
+        .when(!archivePending && Boolean(undoSession), el => el.child(div().id("history-unarchive").px(8).py(5).rounded(5)
           .bg(t.selected).text_size(12).text_color(t.foreground).cursor_pointer().hover(style => style.bg(t.hover))
-          .on_click((_event, cx) => this.setArchived(archiveChoice ?? undoSession, false, cx, Boolean(archiveChoice)))
-          .child(archiveChoice ? "Unarchive and resume" : "Undo")))))
+          .on_click((_event, cx) => this.setArchived(undoSession, false, cx))
+          .child("Undo")))))
       .when((!this.inline || this.listFailed) && Boolean(this.agent), el => el.child(div().id("history-native-resume").px(10).py(8)
         .rounded(7).bg(t.selected).text_size(13).text_color(t.foreground).cursor_pointer()
         .hover(el => el.bg(t.hover)).on_click((_event, cx) => this.choose(undefined, cx))
