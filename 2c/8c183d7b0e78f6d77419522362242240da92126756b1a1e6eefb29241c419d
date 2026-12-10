@@ -1,0 +1,51 @@
+mods/sheet-side-explorer/agent-archive.js
+  s_b25287a9d6f1ba::t_6b6477756a4ba7 30
+  s_b25287a9d6f1ba::t_9a0c5af58109ce 8-9,14,52,77-78,84-89,93-96,125,150,159
+  s_b25287a9d6f1ba::t_b769172d10fc9b 124,138,149,151,155
+  s_b25287a9d6f1ba::t_2ec2fc60c340d8 12-13
+mods/agent-session-history/main.js
+  s_b25287a9d6f1ba::t_8d3035c5240d78 280-281,306,309,316-317,319,324,332,377,395,414,454,469,477-481,487,491,493-494
+  s_b25287a9d6f1ba::t_1cbfe15135d2ff 318
+  s_04aa52a2665232::t_cdc0f53352cdff 19-20,35,37,113-114,141,151-155,186,193,203-204,208,325-326
+  s_04aa52a2665232::t_074f86f503a9c3 13-14,36,38,82-85,91,103-106,115-137,142-150,156-170,172-180,182-185,187-192,194-196,205,214-218,221,327
+  s_04aa52a2665232::t_f5a97af4b91a38 97,138-140,171,207,209-213,229
+  s_b25287a9d6f1ba::t_233cfd70033f47 279,485
+  s_b25287a9d6f1ba::t_2ec2fc60c340d8 17,262,307,376
+mods/agent-session-history/codex-history.cjs
+  s_04aa52a2665232::t_074f86f503a9c3 63
+RECIPE.md
+  s_b25287a9d6f1ba::t_2ec2fc60c340d8 17-18,32
+  s_b25287a9d6f1ba::t_1cbfe15135d2ff 30
+mods/agent-session-history/local-history.cjs
+  s_b25287a9d6f1ba::t_78bd1418c2e566 10-18,20-22
+  s_b25287a9d6f1ba::t_2ec2fc60c340d8 2,113
+  s_b25287a9d6f1ba::t_ef274fa17a3f08 8-9,19,23-58,68,97-107,109-112,114-124
+mods/sheet-side-explorer/agents.js
+  s_b25287a9d6f1ba::t_9a0c5af58109ce 4,259-260,280-281,286,290
+README.md
+  s_b25287a9d6f1ba::t_2ec2fc60c340d8 52,54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2c8c183d7b0e78f6d77419522362242240da92126756b1a1e6eefb29241c419d",
+  "prompts": {},
+  "sessions": {
+    "s_04aa52a2665232": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a259a4-65e1-7033-8584-929290aa8ebd",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_b25287a9d6f1ba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25996-136e-7010-bfcc-c6621210030c",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
