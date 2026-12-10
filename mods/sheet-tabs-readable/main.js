@@ -1,5 +1,5 @@
 import { View, div, svg, image } from "gpui-kit";
-import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
+import { Button, h_flex } from "gpui-base";
 import { spaces, panes, machines, checking, run, openOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
 import { ActionOverlay, actionControl, warmNativeShell } from "./actions.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
@@ -61,8 +61,13 @@ export default class Tabs extends View {
     }
     this.pressed = null;
     this.hoveredTab = null;
-    this.scroll = ScrollHandle.new();
-    this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
+    this.tabWidths = {};
+    // The strip clips its tabs and shifts them itself: a plain scroll area can
+    // only jump to a whole tab, so it cannot stop at a pixel offset.
+    this.offset = 0;
+    this.room = 0;
+    this.drag = null;
+    this.hot = false;
   }
 
   savePanel(space, value) {
@@ -111,27 +116,49 @@ export default class Tabs extends View {
     }
   }
 
-  // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
-  // small events per gesture: a short swipe or one smoothed notch (about
-  // 25 px) switches one tab, a longer swipe keeps going a tab per 60 px, at
-  // most one every 100 ms so each shows.
-  wheel(e) {
-    if (e.delta_lines) {
-      if (e.delta_lines.y) run(e.delta_lines.y > 0 ? "tab.prev" : "tab.next");
-      return;
-    }
-    const s = this.swipe, now = Date.now();
-    // Phases often arrive only as moves (a macOS touchpad included): a pause
-    // or a turn starts a new gesture.
-    if (e.touch_phase === "started" || now - s.at > 250 || e.delta.y * s.acc < 0) Object.assign(s, { acc: 0, steps: 0 });
-    s.at = now;
-    s.acc += e.delta.y;
-    const need = s.steps ? 60 : 20;
-    if (Math.abs(s.acc) < need || now - s.last < 100) return;
-    s.acc -= Math.sign(s.acc) * need;
-    s.steps++;
-    s.last = now;
-    run(e.delta.y > 0 ? "tab.prev" : "tab.next");
+  totalWidth() {
+    let total = 0;
+    for (const tab of this.tabs ?? []) total += this.tabWidths[tab.id] ?? 0;
+    return total;
+  }
+
+  maxOffset() {
+    return Math.max(0, this.totalWidth() - this.room);
+  }
+
+  // Put a tab back on screen after a switch, a rename or a resize.
+  reveal(index) {
+    const tabs = this.tabs ?? [];
+    if (!this.room || index < 0) return;
+    let left = 0;
+    for (let i = 0; i < index; i++) left += this.tabWidths[tabs[i]?.id] ?? 0;
+    const right = left + (this.tabWidths[tabs[index]?.id] ?? 0);
+    if (left < this.offset) this.offset = left;
+    else if (right > this.offset + this.room) this.offset = right - this.room;
+    this.offset = Math.min(Math.max(this.offset, 0), this.maxOffset());
+  }
+
+  thumbWidth() {
+    return Math.min(this.room, Math.max(48, this.room * this.room / Math.max(1, this.totalWidth())));
+  }
+
+  // Dragging the bar moves the tabs as far as the thumb travels.
+  slide(x, cx) {
+    const max = this.maxOffset(), span = this.room - this.thumbWidth();
+    if (max <= 0 || span <= 0) return;
+    this.offset = Math.min(Math.max(this.drag.at + (x - this.drag.x) / settings().zoom * max / span, 0), max);
+    cx.notify();
+  }
+
+  // Wheel and touchpad scroll the strip by what they report and stop at the
+  // first and the last tab, without switching tabs. Windows reports a notch
+  // rolled down as a negative delta, macOS as a positive one.
+  wheel(e, cx) {
+    const raw = e.delta.y || e.delta.x || (e.delta_lines?.y ?? 0) * TAB_HEIGHT;
+    const delta = window()?.platform === "windows" ? -raw : raw;
+    if (!delta) return;
+    this.offset = Math.min(Math.max(this.offset + delta, 0), this.maxOffset());
+    cx.notify();
   }
 
   // The first space follows the saved layout clicks. Only a space switch
@@ -204,6 +231,7 @@ export default class Tabs extends View {
     const shown = recovering ? [] : space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
+    this.tabs = shown;
     const allPanes = panes();
     rememberWidth(root, sidebar);
     this.syncSidebar(sidebar);
@@ -218,8 +246,11 @@ export default class Tabs extends View {
     if (selected !== this.selected || active !== this.selectedIndex) {
       this.selected = selected;
       this.selectedIndex = active;
-      if (active >= 0) this.scroll.scroll_to_item(active);
+      if (active >= 0) this.reveal(active);
     }
+    const max = this.maxOffset();
+    this.offset = Math.min(Math.max(this.offset, 0), max);
+    const thumb = this.thumbWidth();
     const enabled = shared("workspace.panels") ?? ["files", "changes"];
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
@@ -288,8 +319,13 @@ export default class Tabs extends View {
           else return;
           cx.notify();
         })
-        // A rename or status dot on this or an earlier tab can push the active one out.
-        .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
+        .on_size_change((size, cx) => {
+          this.tabWidths[c.id] = size.width / settings().zoom;
+          // A rename or status dot on this or an earlier tab can push the active one out.
+          if (i > active) return;
+          this.reveal(active);
+          cx.notify();
+        })
         .child(tab)
         .when(c.active && !compact, el => el.child(foot("left").left(0)))
         .when(c.active && !compact, el => el.child(foot("right").right(0)));
@@ -312,19 +348,32 @@ export default class Tabs extends View {
         this.rowWidth = width;
         cx.notify();
       })
-      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.pressed = null; })
-      .on_mouse_up("left", () => { this.pressed = null; })
-      .on_scroll_wheel(e => { if (!recovering) this.wheel(e); })
+      .on_window_mouse_move((e, cx) => {
+        if (e.pressed_button !== "left") { this.pressed = null; this.drag = null; return; }
+        if (this.drag) this.slide(e.position.x, cx);
+      })
+      .on_mouse_up("left", () => { this.pressed = null; this.drag = null; })
+      .on_scroll_wheel((e, cx) => { if (!recovering) this.wheel(e, cx); })
+      .on_hover((hot, cx) => { if (hot === this.hot) return; this.hot = hot; cx.notify(); })
       .when(Boolean(sidebar?.hidden), el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .child(Button.new("restore-sidebar").size(28).flex_none().flex().items_center().justify_center().rounded(6)
           .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).focus(s => s.bg(t.selected))
           .accessibility_label("Show sidebar").tooltip("Show sidebar").on_mouse_down("left", stop)
           .on_click(toggleSidebar).child(svg("mods/workspace-chrome/sidebar.svg").size(15)))))
-      .child(div().relative().flex_initial().min_w(0).h_full()
-        .child(h_flex().id("tab-scroll").h_full().items_end().overflow_x_scroll().track_scroll(this.scroll)
-          .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
-          .children(shown.map(item)))
-        .when(shown.length > 0, el => el.child(Scrollbar.horizontal("tab-scroll").viewport_from_layout().absolute().top(6).left(0).right(0).h(9))))
+      .child(div().relative().flex_initial().min_w(0).h_full().overflow_hidden()
+        .on_size_change(({ width }, cx) => {
+          this.room = width / settings().zoom;
+          if (active >= 0) this.reveal(active);
+          cx.notify();
+        })
+        .child(h_flex().h_full().items_end().flex_none().ml(-this.offset).children(shown.map(item)))
+        // Herdr's own bar: a 6 px thumb 4 px into a 9 px lane, cut off by it,
+        // in the foreground at 35% (55% while dragged).
+        .when(max > 0 && (this.hot || this.drag), el => el.child(
+          div().id("tab-bar").absolute().left(0).right(0).top(6).h(9)
+            .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = null; this.drag = { x: e.position.x, at: this.offset }; })
+            .child(div().absolute().left((this.room - thumb) * (this.offset / max)).top(4).h(5).w(thumb).bg(t.foreground + (this.drag ? "8c" : "59")))
+        )))
       .when(!recovering, el => el.child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))))
       .child(div().flex_1())
