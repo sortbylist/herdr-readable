@@ -10,7 +10,7 @@ const pad = value => String(value).padStart(2, "0");
 const rowHeight = 44;
 const visibleRows = 7;
 const pageSize = 50;
-const cacheLifetime = 30_000;
+const cacheLifetime = 5 * 60_000;
 const preloadDelay = 250;
 const historyScript = (agent = "codex") => `${appHome()}/mods/${mod}/${agent === "codex" ? "codex-history" : "local-history"}.cjs`;
 const filters = [["active", "Active"], ["archived", "Archived"]];
@@ -135,6 +135,7 @@ export default class AgentSessionHistory extends View {
     cx.timer.after(preloadDelay, cx => {
       if (!this.inline) return;
       cx.spawn(async cx => {
+        await this.loads.get(this.agent?.key)?.promise;
         const agents = this.agents.filter(agent => agent.key !== this.agent?.key)
           .sort((left, right) => (left.key === "codex") - (right.key === "codex"));
         for (const agent of agents) {
@@ -181,7 +182,7 @@ export default class AgentSessionHistory extends View {
     cx.notify();
   }
 
-  loadAgent(agent, cx, reset) {
+  loadAgent(agent, cx, reset, manual = false) {
     const key = agent.key;
     const cacheKey = this.cacheKey(agent);
     const existing = this.loads.get(key);
@@ -194,10 +195,12 @@ export default class AgentSessionHistory extends View {
     const load = { reset, promise: null, resolve: null };
     load.promise = new Promise(resolve => { load.resolve = resolve; });
     this.loads.set(key, load);
+    if (this.agent?.key === key) cx.notify();
     cx.spawn(async cx => {
       try {
-        const result = await exec("node", [historyScript(agent.key), agent.key === "codex" ? "list" : agent.key,
-          this.target.folder ?? ""], { timeout: 28000 });
+        const args = [historyScript(key), key === "codex" ? "list" : key, this.target.folder ?? ""];
+        if (key === "codex" && !manual) args.push("--indexed");
+        const result = await exec("node", args, { timeout: 28000 });
         if (result.code !== 0) throw new Error("Could not read sessions");
         const { launcher, sessions, scopes } = JSON.parse(result.stdout);
         if ((this.revisions.get(cacheKey) ?? 0) !== revision) return;
@@ -216,6 +219,7 @@ export default class AgentSessionHistory extends View {
       } finally {
         this.loads.delete(key);
         load.resolve();
+        if (this.agent?.key === key) cx.notify();
       }
     });
     return load.promise;
@@ -277,23 +281,31 @@ export default class AgentSessionHistory extends View {
     this.sessionMenu = null;
     this.actionError = "";
     if (archiveAgents.has(this.agent.key) && session.archived) {
-      this.setArchived(session, false, cx);
-    } else if (!session.folderAvailable) {
+      this.setArchived(session, false, cx, true);
+    } else {
+      this.resumeSession(session, cx);
+    }
+  }
+
+  resumeSession(session, cx) {
+    if (!session.folderAvailable) {
       this.actionError = "The original working folder is unavailable.";
       cx.notify();
-    } else if (this.agent.key === "codex") {
-      this.resumeCodex(session, cx);
-    } else {
-      const argv = [...this.agent.run];
-      if (this.agent.key === "pi") {
-        argv.push("--session", session.path);
-      } else {
-        const launcher = argv.findIndex(arg => /[\\/]herdr-session-recovery[\\/]launch-agent\.ps1$/i.test(arg));
-        if (launcher >= 0 && !argv.includes("-UserResume")) argv.splice(launcher + 1, 0, "-UserResume");
-        argv.push("--resume", session.id);
-      }
-      this.openTerminal(session.title, session.cwd, argv, cx);
+      return;
     }
+    if (this.agent.key === "codex") {
+      this.resumeCodex(session, cx);
+      return;
+    }
+    const argv = [...this.agent.run];
+    if (this.agent.key === "pi") {
+      argv.push("--session", session.path);
+    } else {
+      const launcher = argv.findIndex(arg => /[\\/]herdr-session-recovery[\\/]launch-agent\.ps1$/i.test(arg));
+      if (launcher >= 0 && !argv.includes("-UserResume")) argv.splice(launcher + 1, 0, "-UserResume");
+      argv.push("--resume", session.id);
+    }
+    this.openTerminal(session.title, session.cwd, argv, cx);
   }
 
   resumeCodex(session, cx) {
@@ -303,7 +315,7 @@ export default class AgentSessionHistory extends View {
     this.openTerminal(session.title, session.cwd, argv, cx);
   }
 
-  setArchived(session, archived, cx) {
+  setArchived(session, archived, cx, resume = false) {
     if (!archiveAgents.has(this.agent?.key)) return;
     if (this.archivePending || session.archived === archived) return;
     const agent = this.agent?.key;
@@ -323,11 +335,12 @@ export default class AgentSessionHistory extends View {
         session.archived = archived;
         const cacheKey = this.cacheKey(agent);
         this.revisions.set(cacheKey, (this.revisions.get(cacheKey) ?? 0) + 1);
-        const cached = this.cache.get(cacheKey);
-        if (cached) cached.at = Date.now();
+        const current = this.sessions.find(row => row.id === session.id);
+        if (current) current.archived = archived;
         if (archived || this.undoSession === session) this.undoSession = archived ? session : null;
         const lastPage = Math.max(0, Math.ceil(this.rows().length / pageSize) - 1);
         this.resetSelection(cx, Math.min(this.page, lastPage));
+        if (resume) this.resumeSession(session, cx);
       } catch {
         this.actionError = archived ? "Could not archive this session." : "Could not unarchive this session.";
       } finally {
@@ -389,6 +402,7 @@ export default class AgentSessionHistory extends View {
         .on_click((_event, cx) => this.sortBy(key, cx));
     };
     const label = this.agent ? `${this.agent.name} sessions` : "Session history";
+    const refreshing = this.loads.has(this.agent?.key);
     const undoSession = this.undoSession;
     const archivePending = this.archivePending;
     const feedback = archivePending ? (archivePending === "archive" ? "Archiving…" : "Unarchiving…")
@@ -409,6 +423,22 @@ export default class AgentSessionHistory extends View {
         .on_click((_event, cx) => {
           if (!this.archivePending) this.resetSelection(cx, this.page + delta);
         })).child(text);
+    const refreshButton = div().id("history-refresh").size(24).flex_none().flex().items_center().justify_center()
+      .rounded(5).text_color(t.dim).accessibility_label("Refresh sessions")
+      .tooltip("Reload the current agent’s sessions")
+      .when(refreshing, el => el.child(svg("mods/agent-session-history/refresh.svg").size(14).text_color(t.working).spin(900)))
+      .when(!refreshing, el => el.child(svg("mods/agent-session-history/refresh.svg").size(14)))
+      .when(!refreshing && !archivePending, el => el.cursor_pointer().hover(style => style.bg(t.hover))
+        .on_click((_event, cx) => {
+          if (this.loads.has(this.agent.key) || this.archivePending) return;
+          this.refreshError = "";
+          this.loadAgent(this.agent, cx, false, true);
+        }));
+    const closeButton = div().id("history-close").size(24).flex_none().flex().items_center().justify_center()
+      .rounded(5).text_color(t.dim).accessibility_label("Close").tooltip("Close")
+      .cursor_pointer().hover(style => style.bg(t.hover).text_color(t.foreground))
+      .on_click(() => { if (!this.archivePending) closeOverlay(this.target.overlay); })
+      .child(svg("mods/workspace-chrome/x.svg").size(13));
     return v_flex().id("session-history").track_focus(this.handle).w_full().max_h(478).p(18).gap(8).bg(t.popover)
       .on_key_down((event, cx) => {
         if (event.key === "escape" && (this.pasteOpen || this.sessionMenu)) {
@@ -440,9 +470,7 @@ export default class AgentSessionHistory extends View {
             .px(9).py(4).rounded(6).cursor_pointer().text_size(12).text_color(t.foreground)
             .when(agent.key === this.agent?.key, el => el.bg(t.selected))
             .hover(el => el.bg(t.hover)).on_click((_event, cx) => this.selectAgent(agent, cx)).child(agent.name)))
-          .child(div().id("history-close").px(6).py(4).rounded(5).text_size(11).text_color(t.dim)
-            .cursor_pointer().hover(el => el.bg(t.hover))
-            .on_click(() => { if (!this.archivePending) closeOverlay(this.target.overlay); }).child("Esc"))))
+          .child(closeButton)))
       .when(this.inline && !this.listFailed, el => el.child(withInputPaste("history-search", this, this.input,
         h_flex().h(36).w_full().flex_none().px(10).gap(10).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
           .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none().text_color(t.muted))
@@ -458,7 +486,8 @@ export default class AgentSessionHistory extends View {
         .child(div().text_size(11.5).text_color(t.dim).child(`${rows.length} ${rows.length === 1 ? "session" : "sessions"}`))
         .when(pageCount > 1, el => el.child(pageButton("‹", "Previous page", -1))
           .child(div().text_size(11.5).text_color(t.muted).child(`${this.page + 1} / ${pageCount}`))
-          .child(pageButton("›", "Next page", 1)))))
+          .child(pageButton("›", "Next page", 1)))
+        .when(this.inline, el => el.child(refreshButton))))
       .when(this.inline && !rows.length && !this.message, el => el.child(div().px(10).py(6).text_size(12)
         .text_color(t.dim).child(!this.sessions.length ? `No ${this.agent.name} sessions found`
           : this.query ? "No matching sessions" : "No sessions in this view")))
