@@ -1,0 +1,52 @@
+mods/sheet-side-explorer/session-snapshot.cjs
+  s_b0913e1c187286::t_0ccfeb22737663 106-108
+README.md
+  s_b0913e1c187286::t_2dfb4d173515cc 50
+recovery/scripts/session-snapshot.ps1
+  s_b0913e1c187286::t_086d9e97a2e91f 97
+  s_b0913e1c187286::t_4d959abbb244f9 23,28,34-48,94-96,98,100-128,130
+RECIPE.md
+  s_b0913e1c187286::t_43f29528afb4ef 32
+Install.ps1
+  s_b0913e1c187286::t_3931d4b7dff978 117-118
+  s_b0913e1c187286::t_1ed14531c18d86 116,119,142,164-166
+  s_20f138a86feba0::t_e87a642c765e45 167
+recovery/scripts/herdr-recovery.ts
+  s_b0913e1c187286::t_3991b099b2f914 1-22
+recovery/scripts/codex-locks.ps1
+  s_0ea568c725779f::t_cd9be86aab583f 58,88
+mods/sheet-side-explorer/agent-recovery.js
+  s_b0913e1c187286::t_d7f08917348e2a 7,190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9271893215a8a239b6908257a644d02c6b5910a364b944a738af4d174ca51d6f",
+  "prompts": {},
+  "sessions": {
+    "s_0ea568c725779f": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a25f21-8683-7684-a190-effc90724bd5",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_20f138a86feba0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25873-6893-79c1-ab01-ba38290e1317",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_b0913e1c187286": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a25ed7-8bf5-74ec-9b63-e04ea732de3e",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
