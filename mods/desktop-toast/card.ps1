@@ -106,7 +106,8 @@ function New-ToastWindow {
             </Border>
             <TextBlock x:Name="SpaceText" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
           </StackPanel>
-          <TextBlock x:Name="BodyText" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap" MaxHeight="32"
+          <TextBlock x:Name="BodyText" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"
+                     LineHeight="18" LineStackingStrategy="BlockLineHeight" MaxHeight="36"
                      TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
         </StackPanel>
       </Grid>
@@ -175,8 +176,19 @@ function New-ToastWindow {
         $metaRow.Visibility = 'Collapsed'
     }
     if (![string]::IsNullOrWhiteSpace([string]$Payload.message)) {
-        $bodyText.Text = [string]$Payload.message
-        $bodyText.ToolTip = $bodyText.Text
+        if ($spaceText.Visibility -eq 'Collapsed' -and $statusBadge.Visibility -eq 'Visible') {
+            # 解析后立即移入 InlineUIContainer 会丢失文字测量，先量一次。
+            $statusBadge.Measure([Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
+            $metaRow.Children.Remove($statusBadge)
+            $metaRow.Visibility = 'Collapsed'
+            $bodyText.LineHeight = 20
+            $bodyText.MaxHeight = 40
+            $inlineBadge = [Windows.Documents.InlineUIContainer]::new($statusBadge)
+            $inlineBadge.BaselineAlignment = 'Center'
+            $bodyText.Inlines.Add($inlineBadge)
+        }
+        $bodyText.Inlines.Add([Windows.Documents.Run]::new([string]$Payload.message))
+        $bodyText.ToolTip = [string]$Payload.message
         $bodyText.Visibility = 'Visible'
     }
     if (-not [bool]$Payload.hasAction) { $viewButton.Visibility = 'Collapsed' }

@@ -28,7 +28,7 @@ function textPreview(text, limit) {
 function agentStatusLabel(status) {
   switch (status) {
     case "blocked": return "Needs you";
-    case "done": return "Finished running tools";
+    case "done": return "Done";
     case "working": return "Working";
     case "idle": return "Idle";
     default: return "";
@@ -53,7 +53,7 @@ function notificationDetails(p) {
     statusTone = "blocked";
   } else if (/\b(finished|done|complet(?:e|ed))\b/i.test(notificationText) ||
     p.level === "success" || (p.level === "info" && p.action?.name === "agent.focus")) {
-    status = "Finished running tools";
+    status = "Done";
     statusTone = "done";
   } else if (p.level === "error") {
     status = "Error";
