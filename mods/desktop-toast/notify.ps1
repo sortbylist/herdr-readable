@@ -136,7 +136,6 @@ function Set-ViewOutcome {
     $window.Close()
 }
 $viewButton.Add_Click({ Set-ViewOutcome })
-$card.Add_MouseLeftButtonUp({ Set-ViewOutcome })
 $dismissButton.Add_Click({ $window.Close() })
 $window.Add_PreviewKeyDown({
     param($sender, $event)
@@ -167,7 +166,7 @@ $window.Add_Loaded({
 
 $area = [System.Windows.SystemParameters]::WorkArea
 $margin = 24
-$pitch = $window.Height + 10
+$pitch = 116
 $slotCount = 1
 $evictMessage = [Herdr.NotificationWindow]::RegisterWindowMessage('HerdrReadableDesktopToast.Evict')
 $windowHandle = [IntPtr]::Zero

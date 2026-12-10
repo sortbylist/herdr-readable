@@ -1,7 +1,7 @@
 import { join } from "path";
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, appHome, checking, closeOverlay, exec, props, readTextFile, run, terminals, theme, window, writeTextFile } from "herdr";
+import { agents, appHome, checking, closeOverlay, exec, props, readTextFile, run, spaces, terminals, theme, window, writeTextFile } from "herdr";
 
 const WAIT_MS = 120_000;
 const WORKER_VERSION = 1;
@@ -46,26 +46,34 @@ function notificationDetails(p) {
   const space = agent?.space_name ?? terminalRecord?.space_name ?? null;
   let status = "Info";
   let statusTone = "info";
-  if (p.level === "error" && p.action?.name === "agent.focus") {
+  const notificationText = `${p.title ?? ""} ${p.body ?? ""}`;
+  if (/\b(needs you|waiting|attention|blocked)\b/i.test(notificationText) ||
+    (p.level === "error" && p.action?.name === "agent.focus")) {
     status = "Needs you";
     statusTone = "blocked";
-  } else if (agent?.status) {
-    status = agentStatusLabel(agent.status) || "Info";
-    statusTone = agent.status;
+  } else if (/\b(finished|done|complet(?:e|ed))\b/i.test(notificationText) ||
+    p.level === "success" || (p.level === "info" && p.action?.name === "agent.focus")) {
+    status = "Finished running tools";
+    statusTone = "done";
   } else if (p.level === "error") {
     status = "Error";
     statusTone = "error";
   } else if (p.level === "warning") {
     status = "Warning";
     statusTone = "warning";
-  } else if (p.level === "success") {
-    status = "Done";
-    statusTone = "done";
+  } else if (agent?.status) {
+    status = agentStatusLabel(agent.status) || "Info";
+    statusTone = agent.status;
   }
   const candidates = [title, tabTitle, terminalTitle, agent?.title, agent?.tab_name, space, status]
     .filter(Boolean).map(value => String(value).trim());
   if (space && (tabTitle || agent?.tab_name)) candidates.push(`${space} / ${tabTitle || agent?.tab_name}`);
   const rawBody = String(p.body ?? "").trim();
+  const spaceNames = spaces().map(candidate => candidate.name).filter(Boolean);
+  if (rawBody.includes(" / ")) {
+    const locationPrefix = rawBody.split(" / ")[0].trim();
+    if (spaceNames.includes(locationPrefix)) candidates.push(locationPrefix);
+  }
   const duplicate = !rawBody || candidates.some(value =>
     rawBody === value || rawBody.startsWith(`${value} / `) || rawBody.endsWith(` / ${value}`) ||
     (value.length >= 4 && rawBody.includes(value) && rawBody.length <= value.length + 8));
