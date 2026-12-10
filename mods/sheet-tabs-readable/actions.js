@@ -21,8 +21,11 @@ let shellProbed = false;
 export function warmNativeShell() {
   if (shellProbed || checking()) return;
   shellProbed = true;
-  exec("pwsh.exe", ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "exit 0"], { timeout: 2000 })
-    .then(result => { if (result.code === 0) nativeShell = "pwsh.exe"; }, () => {});
+  // A probe that fails or is too slow retries on the next Action, instead of pinning
+  // Windows PowerShell 5.1 for the whole session.
+  exec("pwsh.exe", ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "exit 0"], { timeout: 8000 })
+    .then(result => { if (result.code === 0) nativeShell = "pwsh.exe"; else shellProbed = false; },
+      () => { shellProbed = false; });
 }
 
 function runActionSafely(action, source) {
@@ -60,6 +63,7 @@ function runAction(action, source) {
     return;
   }
   const nativeWindows = !space.machine && !settings().wsl && window()?.platform === "windows";
+  if (nativeWindows) warmNativeShell();
   const interpreter = nativeWindows ? nativeShell : null;
   const override = action.cwd?.trim();
   let folder = override;
