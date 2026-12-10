@@ -31,6 +31,7 @@ const replies = createInterface({ input: server.stdout });
 const timeout = setTimeout(() => fail("Codex history request timed out"), 25000);
 let finished = false;
 let archived = false;
+let indexed = action === "list" && args[0] === "--indexed";
 const cursors = new Set();
 const sessions = new Map();
 
@@ -61,8 +62,17 @@ function send(message) {
 function list(cursor) {
   send({ id: 2, method: "thread/list", params: {
     limit: 100, sortKey: "updated_at", modelProviders: [], currentAccountOnly: true, archived, cursor,
+    useStateDbOnly: indexed,
     sourceKinds: ["cli", "vscode", "exec", "appServer", "unknown"],
   } });
+}
+
+function scanHistory() {
+  indexed = false;
+  archived = false;
+  cursors.clear();
+  sessions.clear();
+  list(null);
 }
 
 function firstLine(path) {
@@ -125,6 +135,8 @@ replies.on("line", async line => {
         archived = true;
         cursors.clear();
         list(null);
+      } else if (indexed && !sessions.size) {
+        scanHistory();
       } else {
         const entries = [...sessions.values()];
         const scopes = await sessionScopes(target, entries, () => finished);
@@ -132,6 +144,8 @@ replies.on("line", async line => {
       }
     } else if (response.id === 3 && response.result) {
       finish({ archived: action === "archive" });
+    } else if (response.id === 2 && indexed && response.error?.code === -32603) {
+      scanHistory();
     } else if (response.error && [1, 2, 3].includes(response.id)) {
       fail(response.error.message);
     }

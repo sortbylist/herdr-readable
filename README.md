@@ -51,7 +51,7 @@ Windows 上的会话列表和归档使用 PowerShell 7、Node.js 及本机 Agent
 
 本机 Codex 或 Claude Code 处于 **Idle** 或 **Done** 时，Agents 卡片右下角会显示 **Archive** 操作。只有单个终端的标签也可从顶部标签的右键菜单执行。分屏时可从 Agents 归档对应窗格。Herdr 在空闲时从终端启动参数或恢复检查点确认会话，确认前按钮显示 **Archive unavailable**；确认后点击会立即按普通 **Close** 流程关闭终端，App 确认窗格已移除后在后台归档。归档失败时终端保持关闭，会话仍可在 **Session History → Active** 中重新归档。成功的会话出现在 **Session History → Archived**。Pi 没有原生归档，因此不提供 Archive。
 
-Windows 本机的 **Session History** 为 Codex、Claude Code 和 Pi 提供会话列表，可按目录或 Git 仓库筛选，按标题、目录和 ID 搜索，或按时间排序。点击会话会在原工作目录打开新终端。Codex 和 Claude Code 可切换 **Active / Archived**，点击 Archived 会话会直接取消归档；Claude Code 使用其原生归档状态。Pi 没有归档概念，始终单列显示，不提供 Active / Archived 筛选。各 Agent 的列表会在后台预加载；关闭后 30 秒内重新打开会直接显示缓存。缓存过期时先显示旧列表，再静默刷新。远端或列表读取失败时，可打开 Agent 自带的终端选择器。详见 [RECIPE.md](RECIPE.md) 中的运行行为和依赖。
+Windows 本机的 **Session History** 为 Codex、Claude Code 和 Pi 提供会话列表，可按目录或 Git 仓库筛选，按标题、目录和 ID 搜索，或按时间排序。点击会话会在原工作目录打开新终端。Codex 和 Claude Code 可切换 **Active / Archived**，点击 Archived 会话会取消归档并继续会话。Pi 使用单一列表。列表缓存有效期为 5 分钟，过期后先显示旧列表，再后台刷新。点击右上角 **Refresh** 可立即重新加载当前 Agent。远端或列表读取失败时，可打开 Agent 自带的终端选择器。详见 [RECIPE.md](RECIPE.md) 中的运行行为和依赖。
 
 ## 开发
 
