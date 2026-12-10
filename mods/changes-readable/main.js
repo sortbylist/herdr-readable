@@ -29,11 +29,14 @@ function findNode(node, id) {
 }
 const compares = (file) => file ? [...(file.staged ? ["staged"] : []), ...(file.unstaged ? ["unstaged"] : [])] : [];
 
-function action(id, icon, label, active, t, onClick, size = 24) {
+function action(id, icon, label, active, t, onClick, size = 24, press = false) {
   return div().id(id).size(size).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
     .accessibility_label(label).tooltip(label)
     .text_color(active ? t.foreground : t.muted).when(active, (el) => el.bg(t.selected))
-    .hover((style) => style.bg(t.hover)).on_click(onClick).child(svg(`mods/${icon}.svg`).size(size - 9));
+    .hover((style) => style.bg(t.hover))
+    .when(press, (el) => el.on_mouse_down("left", (event, cx) => { cx.stop_propagation(); onClick(event, cx); }))
+    .when(!press, (el) => el.on_click(onClick))
+    .child(svg(`mods/${icon}.svg`).size(size - 9));
 }
 
 function buildTree(files) {
@@ -891,7 +894,8 @@ export default class Git extends View {
     const rows = history.commits.map((commit) => {
       const selected = history.selected?.hash === commit.hash;
       return h_flex().id(`git-commit-${commit.hash}`).h(26).flex_none().px(8).gap(8).items_center().rounded(6)
-        .cursor_pointer().tooltip(`${commit.short} · ${commit.author} · ${commit.date}`)
+        .cursor_pointer().tooltip(`${commit.short} · ${commit.author} · ${commit.authorDate}`
+          + (commit.commitDate !== commit.authorDate ? ` · committed ${commit.commitDate}` : ""))
         .when(selected, (row) => row.bg(t.selected)).hover((style) => style.bg(t.hover))
         .on_click((_event, cx) => this.selectCommit(commit, cx))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(commit.short))
@@ -906,7 +910,8 @@ export default class Git extends View {
       detailRows.push(h_flex().flex_none().px(12).pt(10).gap(8).items_start()
         .child(div().flex_1().min_w(0).text_size(13).font_medium().child(selected.subject)));
       detailRows.push(div().flex_none().px(12).pt(4).text_size(11).text_color(t.muted)
-        .child(`${selected.author} · ${selected.date} · ${selected.short}`));
+        .child(`${selected.author} · ${selected.authorDate}${selected.commitDate !== selected.authorDate
+          ? ` · committed ${selected.commitDate}` : ""} · ${selected.short}`));
       if (rest) detailRows.push(div().flex_none().px(12).pt(6).text_size(12).text_color(t.muted).child(rest));
       if (history.error) detailRows.push(div().flex_none().px(12).pt(8).text_size(11).text_color(t.ansi1).child(history.error));
       detailRows.push(div().flex_none().px(12).pt(10).text_size(11).text_color(t.dim)
@@ -968,19 +973,20 @@ export default class Git extends View {
     return h_flex().flex_none().h(29).px(8).gap(4).items_center().border_b(1).border_color(t.border)
       .child(div().id("git-commit-file-back").flex_none().px(4).rounded(4).cursor_pointer().text_color(t.muted)
         .hover((style) => style.bg(t.hover)).accessibility_label("Back to the commit").tooltip("Back to the commit")
-        .on_click((_event, cx) => { this.history.file = null; this.setLines([]); this.updateFindTarget(); cx.notify(); })
+        .on_mouse_down("left", (_event, cx) => { this.history.file = null; this.setLines([]); this.updateFindTarget(); cx.notify(); })
         .child("←"))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted)
         .tooltip(this.history.file).child(this.history.file))
       .child(action("git-commit-find", "workspace-chrome/search",
-        this.find.open ? "Close find (Esc)" : "Find in diff (Ctrl+F)", this.find.open, t, () => this.find.toggle(cx)))
+        this.find.open ? "Close find (Esc)" : "Find in diff (Ctrl+F)", this.find.open, t,
+        () => this.find.toggle(cx), 24, true))
       .child(action("git-commit-wrap", "changes-readable/word-wrap",
         this.wrap ? "Turn off word wrap" : "Turn on word wrap", this.wrap, t, () => {
           this.wrap = !this.wrap;
           this.diff.selectedRows.clear();
           localStorage.setItem("diff.wrap", String(this.wrap));
           cx.notify();
-        }));
+        }, 24, true));
   }
 
   filterChip(t, cx) {

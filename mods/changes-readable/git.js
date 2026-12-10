@@ -130,11 +130,11 @@ export async function show(repo, spec) {
 export async function log(repo, ref, limit = 60) {
   // -z separates commits with NUL, so a multi-line body cannot be mistaken for a record.
   const result = await git(repo, ["log", "--no-color", "--no-show-signature", "-z", `--max-count=${limit}`,
-    "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s%x1f%P%x1f%D%x1f%B", "--date=short", ...(ref ? [ref] : [])]);
+    "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%cd%x1f%s%x1f%P%x1f%D%x1f%B", "--date=format:%Y-%m-%d %H:%M", ...(ref ? [ref] : [])]);
   if (result.code !== 0) throw new Error(result.stderr || "git log failed");
   return result.stdout.split("\0").filter(Boolean).map((record) => {
-    const [hash, short, author, date, subject, parents, refs, body] = record.split("\x1f");
-    return { hash, short, author, date, subject, refs, parents: parents ? parents.split(" ").filter(Boolean) : [],
+    const [hash, short, author, authorDate, commitDate, subject, parents, refs, body] = record.split("\x1f");
+    return { hash, short, author, authorDate, commitDate, subject, refs, parents: parents ? parents.split(" ").filter(Boolean) : [],
       body: (body ?? "").replace(/\n$/, "") };
   });
 }
