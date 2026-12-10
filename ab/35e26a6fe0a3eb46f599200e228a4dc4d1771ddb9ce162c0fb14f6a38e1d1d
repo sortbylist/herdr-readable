@@ -1,0 +1,31 @@
+mods/desktop-toast/main.js
+  s_20f138a86feba0::t_21bf53152467e4 31,56
+mods/desktop-toast/card.ps1
+  s_e97cf6980366c2::t_ecd2d91e6edf93 109-110,179,182-183,186-191
+  s_20f138a86feba0::t_0fe58d4c966181 180-181
+  s_20f138a86feba0::t_8d6ce6b4fa58f1 184-185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ab35e26a6fe0a3eb46f599200e228a4dc4d1771ddb9ce162c0fb14f6a38e1d1d",
+  "prompts": {},
+  "sessions": {
+    "s_20f138a86feba0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25873-6893-79c1-ab01-ba38290e1317",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_e97cf6980366c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a259b6-821b-70bf-a778-f32f988e31b7",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
