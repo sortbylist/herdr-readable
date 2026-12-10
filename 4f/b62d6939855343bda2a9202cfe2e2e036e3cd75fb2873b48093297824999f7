@@ -1,0 +1,40 @@
+mods/changes-readable/main.js
+  s_b25287a9d6f1ba::t_cf440d467d5859 2,9,12-13,17-19,21-22,24-25,28-44,46-50,52,55,57,59-64,67-101,104-105,108-123,125-133,135,137-138,140-144,146-170,178-206,209-226,228-289,291-316,327-333,336,341,347,349,355-362,366-372,375-376,379-382,386-405,408-429,431-464,466-475,479-484,486-499,501-507,511-603,606-650,658-661,665,668,670-671,679,683-799,802,808-815,817-819,821-837,839-841,843,845-846,852,855-872
+  s_e97cf6980366c2::t_99686730391bd3 3,800-801,803-807,816,820
+mods/changes-readable/git.js
+  s_e97cf6980366c2::t_3409cf906a45b8 1-49,52,55-280,282-310
+  s_b25287a9d6f1ba::t_cf440d467d5859 281
+  s_e97cf6980366c2::t_f88f4d511d8076 50-51,53-54
+README.md
+  s_e97cf6980366c2::t_f2ecd11a0be45e 3,34,44-51
+RECIPE.md
+  s_e97cf6980366c2::t_d2f9ced0b843de 11,16,19-20,22-23,28,30,44,46
+docs/git-panel-design.md
+  s_b25287a9d6f1ba::t_383bc6d1dc06e6 1-89
+mods/sheet-tabs-readable/main.js
+  s_e97cf6980366c2::t_df936a46b9d81c 334
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4fb62d6939855343bda2a9202cfe2e2e036e3cd75fb2873b48093297824999f7",
+  "prompts": {},
+  "sessions": {
+    "s_b25287a9d6f1ba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25996-136e-7010-bfcc-c6621210030c",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_e97cf6980366c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a259b6-821b-70bf-a778-f32f988e31b7",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
