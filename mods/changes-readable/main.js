@@ -58,9 +58,6 @@ export default class Git extends View {
     this.handle = cx.focus_handle();
     this.diff = new DiffView(cx);
     this.diffText = "";
-    this.historyDiff = new DiffView(cx);
-    this.historyDiffText = "";
-    this.historyHighlight = { ranges: () => [] };
     this.diffTarget = { select: (range) => this.diff.reveal(range) };
     this.find = new ContentFind(this.handle, cx);
     this.imageViewport = new ImageViewport();
@@ -111,7 +108,6 @@ export default class Git extends View {
     this.targetOpen = false;
     this.previewToken = null;
     this.fileToken = null;
-    this.clearHistoryDiff();
     this.preview = null;
     this.image = null;
     this.imageViewport.reset();
@@ -325,7 +321,6 @@ export default class Git extends View {
 
   clearHistorySelection() {
     this.historyToken = this.commitToken = this.fileToken = null;
-    this.clearHistoryDiff();
     Object.assign(this.history, { ref: null, selected: null, files: null, file: null, branches: null, tags: [],
       commits: [], loading: false, error: null, at: 0, loadedRef: null });
   }
@@ -383,16 +378,14 @@ export default class Git extends View {
           if (text === null) lines = ["Cannot preview this file (binary, too large, or unreadable)"];
           else if (text.includes("\0")) lines = ["Binary file · no text diff"];
           else {
-            file.add = countLines(text);
-            lines = [`@@ -0,0 +1,${file.add} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 1500).map((line) => `+${line}`)];
+            const count = countLines(text);
+            lines = [`@@ -0,0 +1,${count} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 1500).map((line) => `+${line}`)];
           }
         } else {
           const result = await git.diff(repo, selection.path, this.compare);
           if (result.code !== 0) throw new Error(result.stderr);
           const all = result.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((line) => line.startsWith("@@"));
           lines = first < 0 ? [all.find(line => line.startsWith("Binary files ")) ?? "No text diff available"] : all.slice(first);
-          file.add = first < 0 ? 0 : lines.filter(line => line.startsWith("+")).length;
-          file.del = first < 0 ? 0 : lines.filter(line => line.startsWith("-")).length;
         }
         if (!current()) return;
         this.setLines(lines.slice(0, 1500).map((line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line));
@@ -441,6 +434,10 @@ export default class Git extends View {
   }
 
   updateFindTarget() {
+    if (this.mode === "history") {
+      this.find.setTarget(this.history.file && this.diff.rows.length ? this.diff.text : undefined, this.diffTarget);
+      return;
+    }
     if (this.markdown && markdownPath(this.open?.path)) this.find.setTarget(this.preview?.text);
     else this.find.setTarget(this.diff.rows.length ? this.diff.text : undefined, this.diffTarget);
   }
@@ -465,12 +462,19 @@ export default class Git extends View {
   }
 
   setMode(mode, cx) {
+    if (this.mode === mode) return;
     this.mode = mode;
     localStorage.setItem("git.mode", mode);
-    if (mode === "history") this.loadHistory(cx, true);
-    else {
+    this.find.hide();
+    this.updateFindTarget();
+    if (mode === "history") {
+      if (this.history.file) this.loadHistoryFile(cx);
+      else this.setLines([]);
+      this.loadHistory(cx);
+    } else {
       this.due.clear();
-      this.tick(cx);
+      if (this.open) this.reloadPreview(cx);
+      else this.setLines([]);
     }
     cx.notify();
   }
@@ -516,7 +520,6 @@ export default class Git extends View {
     this.history.branches = null;
     this.history.tags = [];
     this.history.error = null;
-    this.clearHistoryDiff();
     const cachedFiles = this.fileCache.get(cacheKey), cachedRefs = this.refCache.get(cacheKey);
     if (cachedFiles) this.history.files = cachedFiles;
     if (cachedRefs) { this.history.branches = cachedRefs; this.history.tags = cachedRefs.tags; }
@@ -553,29 +556,24 @@ export default class Git extends View {
     cx.notify();
   }
 
-  clearHistoryDiff() {
-    this.historyDiffText = "";
-    this.historyDiff.setLines([]);
-  }
-
-  setHistoryLines(lines) {
-    const text = lines.join("\n").replace(/\r\n/g, "\n");
-    if (text === this.historyDiffText) return;
-    this.historyDiffText = text;
-    this.historyDiff.setLines(text ? text.split("\n") : []);
-  }
-
   pickCommitFile(path, cx) {
     if (this.history.file === path) {
       this.history.file = null;
-      this.clearHistoryDiff();
+      this.setLines([]);
+      this.updateFindTarget();
       cx.notify();
       return;
     }
     this.history.file = path;
-    this.clearHistoryDiff();
-    const selection = this.history.selected, repo = this.historyRepo();
-    if (!selection || !repo) return;
+    this.setLines([]);
+    this.updateFindTarget();
+    this.loadHistoryFile(cx);
+    cx.notify();
+  }
+
+  loadHistoryFile(cx) {
+    const path = this.history.file, selection = this.history.selected, repo = this.historyRepo();
+    if (!path || !selection || !repo) return;
     const token = this.fileToken = {}, commit = selection;
     const current = () => this.fileToken === token && this.history.selected === commit
       && this.history.file === path && key() === this.spaceKey;
@@ -586,18 +584,12 @@ export default class Git extends View {
         const all = result.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((line) => line.startsWith("@@"));
         const lines = first < 0 ? [all.find((line) => line.startsWith("Binary files ")) ?? "No text diff available"] : all.slice(first);
         if (!current()) return;
-        const entry = this.history.files?.find((file) => file.path === path);
-        if (entry) {
-          entry.add = lines.filter((line) => line.startsWith("+")).length;
-          entry.del = lines.filter((line) => line.startsWith("-")).length;
-        }
-        this.setHistoryLines(lines.slice(0, 1500).map((line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line));
+        this.setLines(lines.slice(0, 1500).map((line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line));
       } catch (error) {
-        if (current()) this.setHistoryLines([`Cannot preview this diff: ${error.message ?? error}`]);
+        if (current()) this.setLines([`Cannot preview this diff: ${error.message ?? error}`]);
       }
       cx.notify();
     });
-    cx.notify();
   }
 
   setBranchRef(name, cx) {
@@ -718,6 +710,15 @@ export default class Git extends View {
     this.refresh(cx, true);
   }
 
+  modeButton(id, label, mode, t, cx) {
+    const active = this.mode === mode;
+    return div().id(id).h(20).px(6).flex_none().flex().items_center().rounded(4).text_size(11).cursor_pointer()
+      .bg(active ? t.selected : t.raised).text_color(active ? t.foreground : t.muted)
+      .hover((style) => style.bg(t.hover))
+      .on_mouse_down("left", (_event, cx) => { cx.stop_propagation(); this.setMode(mode, cx); })
+      .child(label);
+  }
+
   segment(id, label, active, onClick, t) {
     return div().id(id).h(20).px(6).flex_none().flex().items_center().rounded(4).text_size(11).cursor_pointer()
       .bg(active ? t.selected : t.raised).text_color(active ? t.foreground : t.muted)
@@ -811,9 +812,7 @@ export default class Git extends View {
       }))
       .child(div().w(14).flex_none().text_size(11).text_color(statusColor).child(file.letter))
       .when(file.staged, (row) => row.child(div().size(5).flex_none().rounded(3).bg(t.accent).tooltip("Staged")))
-      .child(div().flex_1().min_w(0).truncate().child(name))
-      .when(selected && file.add > 0, row => row.child(div().text_size(11).text_color(t.ansi2).child(`+${file.add}`)))
-      .when(selected && file.del > 0, row => row.child(div().text_size(11).text_color(t.ansi1).child(`−${file.del}`)));
+      .child(div().flex_1().min_w(0).truncate().child(name));
   }
 
   previewToolbar(t, repo, file, cx) {
@@ -943,17 +942,17 @@ export default class Git extends View {
             .child(Scrollbar.vertical("git-commit-list").absolute().inset_0()))))
       .child(resizable_panel().size_range(64)
         .child(v_flex().size_full().min_h(0).overflow_hidden()
-          .when(Boolean(history.file), (el) => el.child(this.commitFileHeader(t, cx)))
-          .child(div().flex_1().min_h(0).relative()
+          .when(Boolean(history.file), (el) => el.child(this.commitFileToolbar(t, cx)))
+          .when(this.find.open && Boolean(history.file), (el) => el.child(this.find.render("git-find-bar", t)))
+          .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
             .when(!history.file, (el) => el
               .child(v_flex().id("git-commit-detail").absolute().inset_0().overflow_y_scroll().children(detailRows))
               .child(Scrollbar.vertical("git-commit-detail").absolute().inset_0()))
             .when(Boolean(history.file), (el) => el
-              .child(div().absolute().inset_0().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
-                .child(this.historyDiff.rows.length
-                  ? this.historyDiff.render(`git-commit-diff-${JSON.stringify([history.selected?.hash, history.file, this.wrap])}`,
-                    this.historyHighlight, t, size, this.wrap)
-                  : div().p(12).text_color(t.muted).child("Loading diff…")))))));
+              .child(this.diff.rows.length
+                ? this.diff.render(`git-commit-diff-${JSON.stringify([history.selected?.hash, history.file, this.wrap])}`,
+                  this.find, t, size, this.wrap)
+                : div().p(12).text_color(t.muted).child("Loading diff…"))))));
   }
 
   commitFileRow(file, t, cx) {
@@ -962,19 +961,26 @@ export default class Git extends View {
       .cursor_pointer().tooltip(file.path).hover((style) => style.bg(t.hover))
       .on_click((_event, cx) => this.pickCommitFile(file.path, cx))
       .child(div().w(12).flex_none().text_size(11).text_color(color).child(file.letter))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).child(file.path))
-      .when(file.add > 0, (row) => row.child(div().text_size(11).text_color(t.ansi2).child(`+${file.add}`)))
-      .when(file.del > 0, (row) => row.child(div().text_size(11).text_color(t.ansi1).child(`−${file.del}`)));
+      .child(div().flex_1().min_w(0).truncate().text_size(11).child(file.path));
   }
 
-  commitFileHeader(t, cx) {
-    return h_flex().flex_none().h(28).px(8).gap(6).items_center().border_b(1).border_color(t.border)
+  commitFileToolbar(t, cx) {
+    return h_flex().flex_none().h(29).px(8).gap(4).items_center().border_b(1).border_color(t.border)
       .child(div().id("git-commit-file-back").flex_none().px(4).rounded(4).cursor_pointer().text_color(t.muted)
-        .hover((style) => style.bg(t.hover)).tooltip("Back to the commit")
-        .on_click((_event, cx) => { this.history.file = null; this.clearHistoryDiff(); cx.notify(); })
+        .hover((style) => style.bg(t.hover)).accessibility_label("Back to the commit").tooltip("Back to the commit")
+        .on_click((_event, cx) => { this.history.file = null; this.setLines([]); this.updateFindTarget(); cx.notify(); })
         .child("←"))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted)
-        .tooltip(this.history.file).child(this.history.file));
+        .tooltip(this.history.file).child(this.history.file))
+      .child(action("git-commit-find", "workspace-chrome/search",
+        this.find.open ? "Close find (Esc)" : "Find in diff (Ctrl+F)", this.find.open, t, () => this.find.toggle(cx)))
+      .child(action("git-commit-wrap", "changes-readable/word-wrap",
+        this.wrap ? "Turn off word wrap" : "Turn on word wrap", this.wrap, t, () => {
+          this.wrap = !this.wrap;
+          this.diff.selectedRows.clear();
+          localStorage.setItem("diff.wrap", String(this.wrap));
+          cx.notify();
+        }));
   }
 
   filterChip(t, cx) {
@@ -1085,8 +1091,8 @@ export default class Git extends View {
         .when(bare, (el) => el.text_size(12.5))
         .when(!bare, (el) => el.border_b(1).border_color(t.border))
         .child((bare ? div().font_medium() : div().font_semibold()).flex_none().child("Git"))
-        .child(this.segment("git-mode-changes", "Changes", this.mode === "changes", () => this.setMode("changes", cx), t))
-        .child(this.segment("git-mode-history", "History", this.mode === "history", () => this.setMode("history", cx), t))
+        .child(this.modeButton("git-mode-changes", "Changes", "changes", t, cx))
+        .child(this.modeButton("git-mode-history", "History", "history", t, cx))
         .child(div().flex_1())
         .child(this.filterChip(t, cx))
         .child(action("git-refresh", "workspace-chrome/spinner", "Refresh repositories", this.loading, t, (_event, cx) => {
