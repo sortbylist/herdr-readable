@@ -12,7 +12,7 @@
 
 ## How it behaves
 
-- 点击 Space 切换工作区，点击 Agent 聚焦对应终端。列表保留 Herdr 的状态点、工作时长、置顶和子 Agent 折叠。Agents 侧栏从本轮完成起显示 Done 3 分钟，随后自动归入 Idle。首次查看时蓝点消失，卡片留在 Done 分组，且不会重新计时。开始新任务或需要处理时，立即显示 Working 或 Needs you。
+- 点击 Space 切换工作区，点击 Agent 聚焦对应终端。列表保留 Herdr 的状态点、工作时长、置顶和子 Agent 折叠。Agents 侧栏从本轮完成起显示 Done 3 分钟，随后自动归入 Idle。首次查看时蓝点消失，卡片留在 Done 分组，且不会重新计时。开始新任务或需要处理时，立即显示 Working 或 Needs you。Pi 的终端标题只有目录，卡片改由 `pi-title.cjs` 读会话文件，显示会话名或第一条用户消息；会话文件来自 Pi 恢复扩展的记录，同一目录存在多个未记录的 Pi 会话时保留终端标题，避免串用。
 - 点击 Spaces 标题旁的 `+` 选择起始目录。侧栏名称和 Git 状态、Files、Git、Actions 及会话历史范围使用 Space 保存的目录。普通 New Tab 跟随聚焦终端。启用 `-EnableRecovery` 后，新开的 PowerShell 会自动加载同步当前进程目录的启动脚本。
 - Herdr Core 重建终端后，上次仍打开且能按 ID 恢复的会话留在 Agents 原分组中。受影响的 Space 先新建一个普通 PowerShell 标签，再关闭本次重建的旧 PowerShell 窗格。点击 Resume 才在原 Space 打开会话。Idle 或 Done 的本机 Codex 和 Claude Code 会话可用 Archive。入口位于顶部单终端标签的右键菜单和 Agents 卡片；会话在后台绑定，按钮可点击后关闭窗格并异步归档。Pi 没有原生归档，不提供 Archive。
 - Session history 居中打开 680 × 478 px 搜索框。本机 Windows 的 Codex、Claude Code 和 Pi 显示各自历史，界面每页最多 50 条。默认选中 `CWD`，只看从所选 Space 的起始目录启动的会话。目录属于 Git 仓库时可选 `Repo`，查看同一仓库内的会话，包括关联的 worktree。`All` 不限目录，没有目录上下文时范围栏只显示 `All`。可按标题、目录或 ID 搜索，按开始或最近更新时间排序。模块内按机器、目录和 Agent 缓存列表 30 秒，并串行预加载其余 Agent；关闭弹窗后重新打开仍复用缓存。缓存过期时先显示旧列表，再后台刷新并保留当前页和选中行。Codex 和 Claude Code 有 `Active / Archived` 筛选；每行「⋯」菜单可归档 Active 会话，归档成功后可撤销。点击 Archived 项会直接取消归档，不显示额外按钮或行尾菜单。Pi 始终单列显示，不区分 Active / Archived。远端 Agent 或列表读取失败时使用原生会话选择。
