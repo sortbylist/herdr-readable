@@ -15,8 +15,8 @@
 - 点击 Space 切换工作区，点击 Agent 聚焦对应终端。列表保留 Herdr 的状态点、工作时长、置顶和子 Agent 折叠。Agents 侧栏从本轮完成起显示 Done 3 分钟，随后自动归入 Idle。首次查看时蓝点消失，卡片留在 Done 分组，且不会重新计时。开始新任务或需要处理时，立即显示 Working 或 Needs you。
 - 点击 Spaces 标题旁的 `+` 选择起始目录。侧栏名称和 Git 状态、Files、Git、Actions 及会话历史范围使用 Space 保存的目录。普通 New Tab 跟随聚焦终端。启用 `-EnableRecovery` 后，新开的 PowerShell 会自动加载同步当前进程目录的启动脚本。
 - Herdr Core 重建终端后，上次仍打开且能按 ID 恢复的会话留在 Agents 原分组中。受影响的 Space 先新建一个普通 PowerShell 标签，再关闭本次重建的旧 PowerShell 窗格。点击 Resume 才在原 Space 打开会话。Idle 或 Done 的本机 Codex 和 Claude Code 会话可用 Archive。入口位于顶部单终端标签的右键菜单和 Agents 卡片；会话在后台绑定，按钮可点击后关闭窗格并异步归档。Pi 没有原生归档，不提供 Archive。
-- Session history 居中打开 680 × 478 px 搜索框。本机 Windows 的 Codex、Claude Code 和 Pi 显示各自历史，界面每页最多 50 条。`CWD` 查看从所选 Space 起始目录启动的会话。目录属于 Git 仓库时可选 `Repo`，查看同一仓库内的会话，包括关联的 worktree。`All` 不限目录。可按标题、目录或 ID 搜索，按开始或最近更新时间排序。列表按机器、目录和 Agent 缓存 5 分钟。当前 Agent 加载后，后台预加载其余 Agent。缓存过期时先显示旧列表，再后台刷新。右上角 `Refresh` 随时重读当前 Agent，刷新期间保留已有列表。Codex 自动加载优先查询本地索引，索引为空或返回内部错误时回到普通列表查询。手动刷新使用普通列表查询，经过 Codex 的扫描与修复流程。Codex 和 Claude Code 支持 `Active / Archived` 筛选，Active 行的「⋯」菜单可归档，归档成功后可撤销。点击 Archived 行会取消归档并继续会话。Pi 使用单一列表。远端 Agent 或列表读取失败时可打开原生选择器。
-- Files 和 Git 的标题栏都有 Expand All 和 Collapse All。Files 批量展开普通目录，目录链接可逐个展开。Git 的 Changes 视图按工作树分组、组内按目录树显示改动，目录默认展开。上下拖动列表和预览之间的分隔线可调整两块区域的高度。两个面板都可直接预览 PNG、JPEG、WebP、GIF 和 BMP（最多 5 MiB）。图片预览支持滚轮和 `−`、`+` 缩放，放大后可以拖动，点击百分比可恢复适应面板。Git 还支持查看 diff、切换已暂存/未暂存对比、切换换行、预览 Markdown、逐文件或整个工作树暂存，以及显式选择目标工作树提交。搜索框和提交框可用右键粘贴。
+- Session history 居中打开 680 × 478 px 搜索框。本机 Windows 的 Codex、Claude Code 和 Pi 显示各自历史，界面每页最多 50 条。默认选中 `CWD`，只看从所选 Space 的起始目录启动的会话。目录属于 Git 仓库时可选 `Repo`，查看同一仓库内的会话，包括关联的 worktree。`All` 不限目录，没有目录上下文时范围栏只显示 `All`。可按标题、目录或 ID 搜索，按开始或最近更新时间排序。模块内按机器、目录和 Agent 缓存列表 30 秒，并串行预加载其余 Agent；关闭弹窗后重新打开仍复用缓存。缓存过期时先显示旧列表，再后台刷新并保留当前页和选中行。Codex 和 Claude Code 有 `Active / Archived` 筛选；每行「⋯」菜单可归档 Active 会话，归档成功后可撤销。点击 Archived 项会直接取消归档，不显示额外按钮或行尾菜单。Pi 始终单列显示，不区分 Active / Archived。远端 Agent 或列表读取失败时使用原生会话选择。
+- Files 和 Git 的标题栏都有 Expand All 和 Collapse All。Files 批量展开普通目录，目录链接可逐个展开。Git 的 Changes 视图按工作树分组。普通仓库超过四个时默认折叠，展开后按目录树显示改动。一级目录链接指向的仓库按工作树去重。自动发现的 linked worktree 可以通过 Show linked worktrees 显示，再按需展开。上下拖动列表和预览之间的分隔线可调整两块区域的高度。两个面板都可直接预览 PNG、JPEG、WebP、GIF 和 BMP（最多 5 MiB）。图片预览支持滚轮和 `−`、`+` 缩放，放大后可以拖动，点击百分比可恢复适应面板。Git 还支持查看 diff、切换已暂存/未暂存对比、切换换行、预览 Markdown、逐文件或整个工作树暂存，以及显式选择目标工作树提交。搜索框和提交框可用右键粘贴。
 - Files 打开 Markdown 后，可用标题栏图标切换渲染预览和原始内容。Files 源码和 Git diff 都可用换行图标切换自动换行。工具栏图标有悬停说明。
 - 打开文本文件后，按 `Ctrl+F` 或点击放大镜可在当前视图查找。`Enter` 选择下一处，`Shift+Enter` 选择上一处。再次点击放大镜或按 `Esc` 关闭查找栏。Markdown Preview 保持渲染模式，按 Markdown 源码匹配，并在对应的可见文字上高亮。Herdr App 0.1.20 的预览组件无法将屏幕外的匹配项自动滚入视野。
 - Git 的 diff 保留红绿底色、Git 行号和 `@@` 分块头，可拖选多行并用 `Ctrl+C` 复制。- Git 的 History 选中提交后列出包含它的本地和远端分支，点击分支切换历史起点。
@@ -27,7 +27,7 @@
 
 `layouts/herdr-readable.json` 基于 Herdr App 的 `main` 布局。根节点左右分栏，左侧 `sheet-side-explorer` 以 `part` 区分顶部、Spaces、Agents、底栏，`agent-session-history` 同时提供常驻按钮和 picker 浮层。右侧 `sheet-tabs-readable` 基于 `sheet-tabs`，统一绘制活动标签主体和两侧圆角的悬停颜色。终端继续使用 `sheet-pane`，`files-explorer` 和 `changes-readable`（Git 面板）用 `bare` 放在侧栏堆叠中，标签栏入口显示为 Git。布局根的 `terminal_menu` 指向 `terminal-clipboard-menu`。Files 和 Git 共用 `explorer-menu` 浮层和 PowerShell 启动器。
 
-模块通过 `exec` 执行 Git，按需执行 Windows PowerShell 或 `sh` 列目录；Git 面板用同一条目录扫描发现当前 Space 内的多个工作树，并按仓库缓存 `git status --porcelain=v2` 的结果。Files 和 Git 通过 `readTextFile` 读取用户工作目录内的文件，通过 `watchFolder` 观察改动。侧栏通过 `hc` 查询机器、终端或更新置顶标签。打开历史面板时经 Node.js 读取本机历史：Codex 使用 `thread/list` 和 `thread/archive`，Claude Code 使用 Agent SDK 的列表和归档 API，Pi 只读取 SessionManager 列表。列表会检查原始工作目录是否存在。Explorer 启动器调用本机 Windows Shell 打开目录或选中文件。模块源码没有独立的网络请求。
+模块通过 `exec` 执行 Git，按需执行 Windows PowerShell 或 `sh` 列目录；Git 面板批量读取 `.git` 和 HEAD 发现工作树，发现结果缓存五分钟。展开的分组并发执行最多两条 `git status --porcelain=v2`，每 60 秒检查一次并响应本机目录通知。行数统计随选中文件的 diff 更新。窗口失焦或改动面板隐藏时暂停后台检查。Files 和 Git 通过 `readTextFile` 读取用户工作目录内的文件，通过 `watchFolder` 观察改动。侧栏通过 `hc` 查询机器、终端或更新置顶标签。打开历史面板时经 Node.js 读取本机历史：Codex 使用 `thread/list` 和 `thread/archive`，Claude Code 使用 Agent SDK 的列表和归档 API，Pi 只读取 SessionManager 列表。列表会检查原始工作目录是否存在。Explorer 启动器调用本机 Windows Shell 打开目录或选中文件。模块源码没有独立的网络请求。
 
 `recovery/` 收录 Windows 安装模板和 PowerShell 脚本。Codex 通过 Windows Restart Manager 只读查询会话锁和进程归属，并从会话文件首条元数据辨识用户对话；同一终端有多把有效用户锁时按锁文件创建时间取最新的一把，归档仍要求唯一。Claude Code 用 `claude agents --json` 把终端前台进程匹配到会话，启动 checkpoint 作为旧版本的回退。Pi 由 `herdr-recovery.ts` 扩展在 `session_start` 时登记会话文件，安装脚本把它复制到 Pi 的全局扩展目录，非 Herdr 环境不写入。会话绑定保存在 `%LOCALAPPDATA%\herdr-session-recovery\previous-sessions`，显示状态存在模块自己的本地存储。Space、Tab 和窗格由 Core 保存。Archive 复用普通关闭命令；App 从终端参数或恢复检查点预取 Codex/Claude Code 会话，点击后立即关闭终端，并由 Agents 列表的后台队列在确认窗格移除后归档。直接复制布局和模块时，Codex 历史仍可以用原生 `resume` 打开会话。
 
@@ -43,4 +43,4 @@ Explorer 只用于本机可识别的 Windows 路径。终端应用捕获鼠标�
 - 能搜索多页和已归档的 Codex 会话，切换两种时间排序，并按选中的会话 ID 打开。
 - 长 diff 行可切换换行，能跨行拖选并复制。Files 和 Git 可用 `Ctrl+F` 查找当前文本，并在 Markdown 预览中原地高亮。
 - Windows 终端选区释放后可从剪贴板取出文字，右键 Copy 和 Paste 可用。
-- Spaces 默认目录在仓库外、终端位于仓库子目录时，菜单仍打开仓库根。Files 文件被选中，Git 已删除文件定位到仍存在的父目录。Git 面板同时显示主工作树和 linked worktree 的改动，暂存和提交只作用于选中的工作树。
+- Spaces 默认目录在仓库外、终端位于仓库子目录时，菜单仍打开仓库根。Files 文件被选中，Git 已删除文件定位到仍存在的父目录。Git 面板按需展开主工作树和 linked worktree 的改动，子工作树在父组里不会生成空白文件行。
