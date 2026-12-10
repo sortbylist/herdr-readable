@@ -61,6 +61,8 @@ Windows 上的会话列表和归档使用 PowerShell 7、Node.js 及本机 Agent
 
 Windows 本机的 **Session History** 为 Codex、Claude Code 和 Pi 提供会话列表，可按目录或 Git 仓库筛选，按标题、目录和 ID 搜索，或按时间排序。点击会话会在原工作目录打开新终端。Codex 和 Claude Code 可切换 **Active / Archived**，点击 Archived 会话会取消归档并继续会话。Pi 使用单一列表。列表缓存有效期为 5 分钟，过期后先显示旧列表，再后台刷新。点击右上角 **Refresh** 可立即重新加载当前 Agent。远端或列表读取失败时，可打开 Agent 自带的终端选择器。详见 [RECIPE.md](RECIPE.md) 中的运行行为和依赖。
 
+Pi 只在终端标题里写目录，所以 Pi 的 Agents 卡片另外显示会话自身的标题：会话命名后显示会话名，否则显示该会话的第一条用户消息。标题来自 Pi 恢复扩展记录的会话文件；扩展装入前已打开的会话，以及同一目录下未记录的多个 Pi 会话，仍显示 `π - 目录`。
+
 ## 开发
 
 在每个改过的 `mods/<name>` 目录上运行 `herdr-app check`。标签栏 `sheet-tabs-readable` 基于 Herdr 自带的 `sheet-tabs`。布局仍使用自带的 `sheet-pane` 和图标素材，所以升级 App 后也要验证兼容性。

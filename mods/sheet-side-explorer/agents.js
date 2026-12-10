@@ -1,6 +1,6 @@
 import { div, image, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions, appHome, exec } from "herdr";
 import { archiveReady, canArchive, prepareArchive, processArchive, startArchive } from "./agent-archive.js";
 import { AgentRecovery, titleFor } from "./agent-recovery.js";
 
@@ -14,7 +14,7 @@ const resumeHint = agent => agent.opening ? "Opening…" : agent.resume ? "Click
 // Keep the same title rules as the shipped Agents list.
 const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
 
-function labelsFor(list, allPanes, allSpaces) {
+function labelsFor(list, allPanes, allSpaces, piTitles) {
   const leads = new Map();
   for (const pane of allPanes) {
     if (!pane.terminal) continue;
@@ -33,9 +33,11 @@ function labelsFor(list, allPanes, allSpaces) {
     const program = lead?.program?.name;
     const suffix = ` | ${a.space_name}`;
     const withoutSpace = title => a.space_name && title.endsWith(suffix) ? title.slice(0, -suffix.length).trimEnd() : title;
-    const live = withoutSpace(clean(lead?.title));
+    // Pi reports only the folder, so its session title stands in for the terminal title.
+    const own = clean(piTitles?.[a.address]);
+    const live = own || withoutSpace(clean(lead?.title));
     const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-    const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
+    const telling = own || (live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key);
     const label = a.resume ? (a.resumeName && !many ? a.resumeName : withoutSpace(titleFor(a)))
       : tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : withoutSpace(a.title || a.program?.name || "");
     const detail = /^\d+$/.test(label) ? null : label;
@@ -99,6 +101,8 @@ export class AgentList {
     this.pendingPins = new Map();
     this.writingPins = new Set();
     this.restoringPins = new Set();
+    this.piTitles = {};
+    this.piBusy = false;
     try { this.changed = JSON.parse(localStorage.getItem("agents.changed") ?? "{}"); }
     catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
@@ -106,6 +110,7 @@ export class AgentList {
     if (persist) {
       this.syncArchives(cx);
       cx.timer.every(500, cx => this.syncArchives(cx));
+      cx.timer.every(10000, cx => this.syncPiTitles(cx));
       cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
     }
   }
@@ -115,6 +120,28 @@ export class AgentList {
     for (const agent of agents()) {
       if (prepareArchive(agent, cx)) break;
     }
+  }
+
+  // Pi's terminal title names only the folder, so read each Pi session's own title.
+  syncPiTitles(cx) {
+    if (this.piBusy) return;
+    const folders = new Map(panes().filter(pane => pane.cwd).map(pane => [pane.pane, pane.cwd]));
+    const requests = agents().filter(agent => agent.app === "pi" && folders.has(agent.pane))
+      .map(agent => ({ terminal: agent.address, folder: folders.get(agent.pane) }));
+    if (!requests.length) return;
+    this.piBusy = true;
+    cx.spawn(async cx => {
+      try {
+        const script = `${appHome()}/mods/sheet-side-explorer/pi-title.cjs`;
+        const result = await exec("node", [script, JSON.stringify(requests)], { timeout: 10000 });
+        const titles = result.code === 0 ? JSON.parse(result.stdout) : {};
+        if (JSON.stringify(titles) === JSON.stringify(this.piTitles)) return;
+        this.piTitles = titles;
+        cx.notify();
+      } catch {} finally {
+        this.piBusy = false;
+      }
+    });
   }
 
   entries(all = terminals()) {
@@ -391,7 +418,7 @@ export class AgentList {
       .child(mark(t, a.viewedDone ? null : a.status, true, Boolean(a.resume)))));
 
     const allPanes = panes(), allSpaces = spaces();
-    const titles = labelsFor(ordered.map(({ agent }) => agent), allPanes, allSpaces);
+    const titles = labelsFor(ordered.map(({ agent }) => agent), allPanes, allSpaces, this.piTitles);
     const branches = new Map(allPanes.map(pane => [pane.pane, pane.branch]));
     const savedBranches = new Map(allSpaces.map(space => [space.id, { folder: space.folder, branch: space.branch }]));
     const shown = focused()?.agent;
