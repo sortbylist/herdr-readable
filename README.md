@@ -1,6 +1,6 @@
 # Herdr Readable
 
-为 Windows Herdr 定制的布局。它包含可配置的命令 Actions、多行 Agents 卡片、Changes 换行与 Markdown 预览、Agent 会话历史、终端复制粘贴和资源管理器右键菜单。
+为 Windows Herdr 定制的布局。它包含可配置的命令 Actions、多行 Agents 卡片、跨工作树的 Git 面板、Agent 会话历史、终端复制粘贴和资源管理器右键菜单。
 
 ![Herdr Readable](preview.png)
 
@@ -31,7 +31,7 @@ Herdr 官方的 `add this layout` 和 `add this mod` 是交给 Agent 的导入�
 
 ## Spaces
 
-点击 **Spaces** 右侧的 `+` 选择新 Space 的起始目录。本机 Windows 和 macOS 的选择器会从当前聚焦终端的目录打开。远端 Space 可输入该机器上的绝对路径。新 Space 的名字默认取所选目录名。Spaces 侧栏、Files、Changes、Actions 和 Session History 的目录范围都使用保存的起始目录。Space 右键的 **Open in Explorer** 也直接打开该目录。
+点击 **Spaces** 右侧的 `+` 选择新 Space 的起始目录。本机 Windows 和 macOS 的选择器会从当前聚焦终端的目录打开。远端 Space 可输入该机器上的绝对路径。新 Space 的名字默认取所选目录名。Spaces 侧栏、Files、Git、Actions 和 Session History 的目录范围都使用保存的起始目录。Space 右键的 **Open in Explorer** 也直接打开该目录。
 
 ## Actions
 
@@ -40,6 +40,14 @@ Herdr 官方的 `add this layout` 和 `add this mod` 是交给 Agent 的导入�
 原生 Windows 的 Action 先以灰色显示原始命令，再执行，结束后回到 PowerShell 提示符，窗格保留命令、输出和报错。输入 `exit` 或关闭窗格即可结束会话。
 
 每个 Space 单独保存 Actions 和上次运行项。同一个 Space 的所有标签页共用这份配置。点击顶栏主按钮运行上次使用的 Action，点击旁边的下拉箭头切换、添加或通过齿轮编辑现有 Action。
+
+## Git
+
+右侧标签栏的 **Git** 按钮打开 Git 面板，默认显示 **Changes**。当前 Space 内的所有 Git 工作树一起出现，按工作树分组：起始目录所在的仓库、`.worktrees/` 下的 linked worktree、子目录里的独立仓库，以及起始目录下一级目录链接指向的仓库，都会纳入；扫描限三层、400 个目录，可用菜单里的 **Add repository…** 补充本机仓库。组内沿用目录树，点击文件查看 diff。
+
+- **暂存与提交**。文件同时有已暂存和未暂存改动时，预览工具栏可切换两份对比。工具栏的 `+`/`−` 暂存或取消暂存当前文件，组标题上的按钮作用于整个工作树。底栏选择提交目标工作树并显示其暂存文件数，只提交该工作树的暂存内容；提交失败会保留提交消息。首次提交前也能取消暂存。
+- **History**。列出当前工作树的提交，选中后显示作者、时间、完整消息、指向它的标签，以及包含这个提交的本地分支和按远端分组的远端分支；点击分支把历史切换到该分支。远端分支只反映上次 fetch。
+- **软链接**。指向仓库的目录链接按真实工作树去重；Git 跟踪的链接按链接文本显示 diff，不会跟随到目标文件。
 
 ## 重启恢复
 
