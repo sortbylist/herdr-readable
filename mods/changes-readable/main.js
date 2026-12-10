@@ -58,6 +58,9 @@ export default class Git extends View {
     this.handle = cx.focus_handle();
     this.diff = new DiffView(cx);
     this.diffText = "";
+    this.historyDiff = new DiffView(cx);
+    this.historyDiffText = "";
+    this.historyHighlight = { ranges: () => [] };
     this.diffTarget = { select: (range) => this.diff.reveal(range) };
     this.find = new ContentFind(this.handle, cx);
     this.imageViewport = new ImageViewport();
@@ -81,6 +84,9 @@ export default class Git extends View {
     this.repos = [];
     this.aliases = [];
     this.status = new Map();
+    this.fileCache = new Map();
+    this.refCache = new Map();
+    this.rememberedRepo = localStorage.getItem(`git.historyRepo.${space}`) ?? null;
     this.visit = {};
     this.loading = false;
     this.refreshAgain = false;
@@ -104,6 +110,8 @@ export default class Git extends View {
     this.filterOpen = false;
     this.targetOpen = false;
     this.previewToken = null;
+    this.fileToken = null;
+    this.clearHistoryDiff();
     this.preview = null;
     this.image = null;
     this.imageViewport.reset();
@@ -111,7 +119,7 @@ export default class Git extends View {
     this.truncatedScan = false;
     this.autoOpened = null;
     this.markdown = false;
-    this.history = { commits: [], selected: null, detail: null, branches: null, tags: [], ref: null, loading: false, error: null, at: 0, loadedRef: null };
+    this.history = { commits: [], selected: null, files: null, file: null, branches: null, tags: [], ref: null, loading: false, error: null, at: 0, loadedRef: null };
     this.setLines([]);
     this.find.hide();
     this.updateFindTarget();
@@ -185,6 +193,7 @@ export default class Git extends View {
     if (force) {
       this.note = null;
       this.due.clear();
+      this.refCache.clear();
       this.history.at = 0;
     }
     cx.spawn(async cx => {
@@ -309,12 +318,16 @@ export default class Git extends View {
   }
 
   historyRepo() {
-    return this.visibleRepos()[0] ?? null;
+    const visible = this.visibleRepos();
+    if (this.filter) return visible[0] ?? null;
+    return visible.find(repo => repo.key === this.rememberedRepo) ?? visible[0] ?? null;
   }
 
   clearHistorySelection() {
-    this.historyToken = this.commitToken = null;
-    Object.assign(this.history, { ref: null, selected: null, detail: null, commits: [], loading: false, error: null, at: 0, loadedRef: null });
+    this.historyToken = this.commitToken = this.fileToken = null;
+    this.clearHistoryDiff();
+    Object.assign(this.history, { ref: null, selected: null, files: null, file: null, branches: null, tags: [],
+      commits: [], loading: false, error: null, at: 0, loadedRef: null });
   }
 
   toggleLinked(cx) {
@@ -475,8 +488,17 @@ export default class Git extends View {
         const commits = await git.log(repo, ref);
         if (this.historyToken !== token) return;
         this.history.commits = commits;
-        if (!commits.some((entry) => entry.hash === this.history.selected?.hash)) this.history.selected = null;
-        if (!this.history.selected && commits.length) this.selectCommit(commits[0], cx);
+        const current = this.history.selected?.hash;
+        const next = commits.find((entry) => entry.hash === current) ?? commits[0] ?? null;
+        if (!next) {
+          this.history.selected = null;
+          this.history.files = null;
+          this.history.branches = null;
+        } else if (next.hash !== current) {
+          this.selectCommit(next, cx);
+        } else {
+          this.history.selected = next; // Same commit, fresher body and author data.
+        }
       } catch (error) {
         if (this.historyToken === token) this.history.error = String(error.message ?? error);
       } finally {
@@ -487,36 +509,100 @@ export default class Git extends View {
   }
 
   selectCommit(commit, cx) {
+    const repo = this.historyRepo(), cacheKey = repo ? `${repo.key}\n${commit.hash}` : "";
     this.history.selected = commit;
-    this.history.detail = null;
+    this.history.file = null;
+    this.history.files = null;
     this.history.branches = null;
     this.history.tags = [];
-    const repo = this.historyRepo(), token = this.commitToken = {};
-    if (!repo) return;
+    this.history.error = null;
+    this.clearHistoryDiff();
+    const cachedFiles = this.fileCache.get(cacheKey), cachedRefs = this.refCache.get(cacheKey);
+    if (cachedFiles) this.history.files = cachedFiles;
+    if (cachedRefs) { this.history.branches = cachedRefs; this.history.tags = cachedRefs.tags; }
+    if (!repo || (cachedFiles && cachedRefs)) { cx.notify(); return; }
+    const token = this.commitToken = {};
+    const current = () => this.commitToken === token && this.history.selected === commit && key() === this.spaceKey;
+    if (!cachedFiles) cx.spawn(async cx => {
+      await cx.sleep(120); // A burst of clicks only pays for the last commit.
+      if (!current()) return;
+      try {
+        const files = await git.commitFiles(repo, commit);
+        if (!current()) return;
+        this.fileCache.set(cacheKey, files);
+        this.history.files = files;
+      } catch (error) {
+        if (current()) this.history.error = String(error.message ?? error);
+      }
+      cx.notify();
+    });
+    if (!cachedRefs) cx.spawn(async cx => {
+      await cx.sleep(120);
+      if (!current()) return;
+      try {
+        const refs = await git.branchesContaining(repo, commit.hash);
+        if (!current()) return;
+        this.refCache.set(cacheKey, refs);
+        this.history.branches = refs;
+        this.history.tags = refs.tags;
+      } catch (error) {
+        if (current()) this.history.error = String(error.message ?? error);
+      }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  clearHistoryDiff() {
+    this.historyDiffText = "";
+    this.historyDiff.setLines([]);
+  }
+
+  setHistoryLines(lines) {
+    const text = lines.join("\n").replace(/\r\n/g, "\n");
+    if (text === this.historyDiffText) return;
+    this.historyDiffText = text;
+    this.historyDiff.setLines(text ? text.split("\n") : []);
+  }
+
+  pickCommitFile(path, cx) {
+    if (this.history.file === path) {
+      this.history.file = null;
+      this.clearHistoryDiff();
+      cx.notify();
+      return;
+    }
+    this.history.file = path;
+    this.clearHistoryDiff();
+    const selection = this.history.selected, repo = this.historyRepo();
+    if (!selection || !repo) return;
+    const token = this.fileToken = {}, commit = selection;
+    const current = () => this.fileToken === token && this.history.selected === commit
+      && this.history.file === path && key() === this.spaceKey;
     cx.spawn(async cx => {
       try {
-        const [detail, branches, tags] = await Promise.all([
-          git.commitDetail(repo, commit.hash),
-          git.branchesContaining(repo, commit.hash),
-          git.tagsContaining(repo, commit.hash),
-        ]);
-        if (this.commitToken !== token) return;
-        this.history.detail = detail;
-        this.history.branches = branches;
-        this.history.tags = tags;
+        const result = await git.commitFileDiff(repo, commit, path);
+        if (result.code !== 0) throw new Error(result.stderr);
+        const all = result.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((line) => line.startsWith("@@"));
+        const lines = first < 0 ? [all.find((line) => line.startsWith("Binary files ")) ?? "No text diff available"] : all.slice(first);
+        if (!current()) return;
+        const entry = this.history.files?.find((file) => file.path === path);
+        if (entry) {
+          entry.add = lines.filter((line) => line.startsWith("+")).length;
+          entry.del = lines.filter((line) => line.startsWith("-")).length;
+        }
+        this.setHistoryLines(lines.slice(0, 1500).map((line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line));
       } catch (error) {
-        if (this.commitToken === token) this.history.error = String(error.message ?? error);
-      } finally {
-        cx.notify();
+        if (current()) this.setHistoryLines([`Cannot preview this diff: ${error.message ?? error}`]);
       }
+      cx.notify();
     });
     cx.notify();
   }
 
   setBranchRef(name, cx) {
+    this.clearHistorySelection();
     this.history.ref = name;
-    this.history.selected = null;
-    this.history.detail = null;
     this.loadHistory(cx, true);
     cx.notify();
   }
@@ -525,7 +611,11 @@ export default class Git extends View {
     if (repoKey !== this.filter) this.clearHistorySelection();
     this.filter = repoKey;
     this.filterOpen = false;
-    if (repoKey) this.expandedRepos.add(repoKey);
+    if (repoKey) {
+      this.expandedRepos.add(repoKey);
+      this.rememberedRepo = repoKey;
+      localStorage.setItem(`git.historyRepo.${this.space}`, repoKey);
+    }
     if (this.open && repoKey && this.open.key !== repoKey) this.closePreview(cx);
     if (this.mode === "history") this.loadHistory(cx, true);
     cx.notify();
@@ -808,21 +898,23 @@ export default class Git extends View {
         .child(div().flex_none().text_size(11).text_color(t.dim).child(commit.short))
         .child(div().flex_1().min_w(0).truncate().text_size(12).child(commit.subject));
     });
-    const detail = history.detail, branches = history.branches, detailRows = [];
+    const branches = history.branches, files = history.files, detailRows = [];
     if (!history.selected) {
-      detailRows.push(div().p(10).text_color(t.dim).child("Select a commit to see the branches that contain it"));
-    } else if (!detail) {
-      detailRows.push(div().p(10).text_color(t.dim).child("Loading commit…"));
+      detailRows.push(div().p(10).text_color(t.dim).child("Select a commit to see its files and the branches that contain it"));
     } else {
-      const lines = detail.body.split("\n");
+      const selected = history.selected;
+      const rest = (selected.body ?? "").split("\n").slice(1).join("\n").trim();
       detailRows.push(h_flex().flex_none().px(12).pt(10).gap(8).items_start()
-        .child(div().flex_1().min_w(0).text_size(13).font_medium().child(lines[0] || history.selected.subject)));
+        .child(div().flex_1().min_w(0).text_size(13).font_medium().child(selected.subject)));
       detailRows.push(div().flex_none().px(12).pt(4).text_size(11).text_color(t.muted)
-        .child(`${detail.author} · ${detail.date} · ${history.selected.short}`));
-      if (lines.length > 1) {
-        detailRows.push(div().flex_none().px(12).pt(6).text_size(12).text_color(t.muted)
-          .child(lines.slice(1).join("\n").trim()));
-      }
+        .child(`${selected.author} · ${selected.date} · ${selected.short}`));
+      if (rest) detailRows.push(div().flex_none().px(12).pt(6).text_size(12).text_color(t.muted).child(rest));
+      if (history.error) detailRows.push(div().flex_none().px(12).pt(8).text_size(11).text_color(t.ansi1).child(history.error));
+      detailRows.push(div().flex_none().px(12).pt(10).text_size(11).text_color(t.dim)
+        .child(files ? `Files changed (${files.length})` : "Files changed"));
+      if (!files) detailRows.push(div().px(12).pt(4).text_size(11).text_color(t.dim).child("Checking…"));
+      else if (!files.length) detailRows.push(div().px(12).pt(4).text_size(11).text_color(t.dim).child("No file changes"));
+      else for (const file of files) detailRows.push(this.commitFileRow(file, t, cx));
       detailRows.push(div().flex_none().px(12).pt(10).text_size(11).text_color(t.dim).child("Branches containing this commit"));
       if (!branches) detailRows.push(div().px(12).pt(4).text_size(11).text_color(t.dim).child("Checking…"));
       else if (!branches.local.length && !branches.remote.length) detailRows.push(div().px(12).pt(4).text_size(11).text_color(t.dim).child("None"));
@@ -838,6 +930,7 @@ export default class Git extends View {
         for (const tag of history.tags) detailRows.push(div().pl(20).py(2).text_size(11).text_color(t.muted).child(tag));
       }
     }
+    const size = settings().font_size;
     return v_resizable("git-history-split").flex_1().min_h(0).w_full()
       .child(resizable_panel().size(200).size_range(44)
         .child(v_flex().size_full().min_h(0).overflow_hidden()
@@ -849,9 +942,39 @@ export default class Git extends View {
                 .child(history.error ?? (history.loading ? "Loading commits…" : "No commits")))))
             .child(Scrollbar.vertical("git-commit-list").absolute().inset_0()))))
       .child(resizable_panel().size_range(64)
-        .child(div().flex_1().min_h(0).relative()
-          .child(v_flex().id("git-commit-detail").absolute().inset_0().overflow_y_scroll().children(detailRows))
-          .child(Scrollbar.vertical("git-commit-detail").absolute().inset_0())));
+        .child(v_flex().size_full().min_h(0).overflow_hidden()
+          .when(Boolean(history.file), (el) => el.child(this.commitFileHeader(t, cx)))
+          .child(div().flex_1().min_h(0).relative()
+            .when(!history.file, (el) => el
+              .child(v_flex().id("git-commit-detail").absolute().inset_0().overflow_y_scroll().children(detailRows))
+              .child(Scrollbar.vertical("git-commit-detail").absolute().inset_0()))
+            .when(Boolean(history.file), (el) => el
+              .child(div().absolute().inset_0().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
+                .child(this.historyDiff.rows.length
+                  ? this.historyDiff.render(`git-commit-diff-${JSON.stringify([history.selected?.hash, history.file, this.wrap])}`,
+                    this.historyHighlight, t, size, this.wrap)
+                  : div().p(12).text_color(t.muted).child("Loading diff…")))))));
+  }
+
+  commitFileRow(file, t, cx) {
+    const color = file.letter === "A" ? t.ansi2 : file.letter === "D" || file.letter === "U" ? t.ansi1 : t.blocked;
+    return h_flex().id(`git-commit-file-${file.path}`).h(24).flex_none().pl(20).pr(8).gap(6).items_center().rounded(5)
+      .cursor_pointer().tooltip(file.path).hover((style) => style.bg(t.hover))
+      .on_click((_event, cx) => this.pickCommitFile(file.path, cx))
+      .child(div().w(12).flex_none().text_size(11).text_color(color).child(file.letter))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).child(file.path))
+      .when(file.add > 0, (row) => row.child(div().text_size(11).text_color(t.ansi2).child(`+${file.add}`)))
+      .when(file.del > 0, (row) => row.child(div().text_size(11).text_color(t.ansi1).child(`−${file.del}`)));
+  }
+
+  commitFileHeader(t, cx) {
+    return h_flex().flex_none().h(28).px(8).gap(6).items_center().border_b(1).border_color(t.border)
+      .child(div().id("git-commit-file-back").flex_none().px(4).rounded(4).cursor_pointer().text_color(t.muted)
+        .hover((style) => style.bg(t.hover)).tooltip("Back to the commit")
+        .on_click((_event, cx) => { this.history.file = null; this.clearHistoryDiff(); cx.notify(); })
+        .child("←"))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted)
+        .tooltip(this.history.file).child(this.history.file));
   }
 
   filterChip(t, cx) {
