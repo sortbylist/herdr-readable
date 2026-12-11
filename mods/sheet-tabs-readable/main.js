@@ -122,8 +122,10 @@ export default class Tabs extends View {
     return total;
   }
 
+  // Rounded tab widths add up to a pixel or two more than the row that holds
+  // them, which is not a strip anyone can scroll.
   maxOffset() {
-    return Math.max(0, this.totalWidth() - this.room);
+    return Math.max(0, this.totalWidth() - this.room - 2);
   }
 
   // Put a tab back on screen after a switch, a rename or a resize.
