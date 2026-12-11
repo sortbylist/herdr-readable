@@ -29,14 +29,23 @@ function findNode(node, id) {
 }
 const compares = (file) => file ? [...(file.staged ? ["staged"] : []), ...(file.unstaged ? ["unstaged"] : [])] : [];
 
-function action(id, icon, label, active, t, onClick, size = 24, press = false) {
+function action(id, icon, label, active, t, onClick, size = 24, press = false, spin = false) {
   return div().id(id).size(size).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
     .accessibility_label(label).tooltip(label)
     .text_color(active ? t.foreground : t.muted).when(active, (el) => el.bg(t.selected))
     .hover((style) => style.bg(t.hover))
     .when(press, (el) => el.on_mouse_down("left", (event, cx) => { cx.stop_propagation(); onClick(event, cx); }))
     .when(!press, (el) => el.on_click((event, cx) => onClick(event, cx)))
-    .child(svg(`mods/${icon}.svg`).size(size - 9));
+    .child(svg(`mods/${icon}.svg`).size(size - 9).when(spin, (el) => el.spin(900)));
+}
+
+const escapeText = (text) => text.replace(/[!-\/:-@\[-`{-~]/g, "\\$&");
+const hardBreaks = (text) => escapeText(text).replace(/\n/g, "  \n");
+
+function readableText(id, text, t, size = 12, color) {
+  return TextView.markdown(id, hardBreaks(text))
+    .raw_html(false).selectable(true).w_full()
+    .text_size(size).text_color(color ?? t.muted);
 }
 
 function buildTree(files) {
@@ -65,6 +74,16 @@ export default class Git extends View {
     this.find = new ContentFind(this.handle, cx);
     this.imageViewport = new ImageViewport();
     this.wrap = localStorage.getItem("diff.wrap") !== "false";
+    this.historySearch = InputState.new({ placeholder: "Search commits" });
+    this.historySearch.on("change", (_event, cx) => {
+      this.historyQuery = this.historySearch.value();
+      cx.notify();
+    });
+    this.filterInput = InputState.new({ placeholder: "Filter repositories" });
+    this.filterInput.on("change", (_event, cx) => {
+      this.filterQuery = this.filterInput.value();
+      cx.notify();
+    });
     this.input = InputState.new({ placeholder: "Commit message" });
     this.input.on("change", (_event, cx) => {
       this.message = this.input.value();
@@ -89,6 +108,7 @@ export default class Git extends View {
     this.rememberedRepo = localStorage.getItem(`git.historyRepo.${space}`) ?? null;
     this.visit = {};
     this.loading = false;
+    this.manualRefresh = false;
     this.refreshAgain = false;
     this.discoverAt = 0;
     this.pending = new Set();
@@ -108,6 +128,10 @@ export default class Git extends View {
     this.note = null;
     this.filter = null;
     this.filterOpen = false;
+    this.filterQuery = "";
+    this.filterInput?.set_value("");
+    this.historyQuery = "";
+    this.historySearch?.set_value("");
     this.targetOpen = false;
     this.previewToken = null;
     this.fileToken = null;
@@ -180,7 +204,10 @@ export default class Git extends View {
 
   refresh(cx, force = false) {
     const { cwd, on } = location();
-    if (!cwd) return;
+    if (!cwd) {
+      this.manualRefresh = false;
+      return;
+    }
     if (this.loading) {
       if (force) this.refreshAgain = true;
       return;
@@ -760,7 +787,8 @@ export default class Git extends View {
       if (closed) continue;
       if (!files.length || data?.limited) {
         const label = data?.error ?? (data?.limited ? "Showing the first 1,000 changes" : data ? "No uncommitted changes" : "Checking changes…");
-        rows.push(div().px(24).py(4).text_size(11).text_color(data?.error ? t.ansi1 : t.dim).truncate().tooltip(label).child(label));
+        rows.push(div().flex_none().px(24).py(4).tooltip(label)
+          .child(readableText(`git-repo-status-${repo.key}`, label, t, 11, data?.error ? t.ansi1 : t.dim)));
       }
       const tree = buildTree(files), stack = [{ folder: tree, depth: -1 }];
       while (stack.length) {
@@ -783,14 +811,16 @@ export default class Git extends View {
       }
     }
     if (!rows.length && !this.repos.length) {
-      rows.push(div().h(28).flex_none().px(10).text_color(t.dim).child(this.loading ? "Finding repositories…" : "No Git repositories"));
+      rows.push(h_flex().h(28).flex_none().px(10).items_center()
+        .child(readableText("git-no-repositories", this.loading ? "Finding repositories…" : "No Git repositories", t, 13, t.dim)));
       rows.push(div().id("git-empty-add").h(28).flex_none().px(10).rounded(6).cursor_pointer().text_size(12)
         .text_color(t.muted).hover((style) => style.bg(t.hover)).on_click((_event, cx) => this.addFolder(cx))
         .child("Add repository…"));
     }
     if (this.missingRoots.length) {
       rows.push(h_flex().id("git-missing-roots").h(26).flex_none().px(10).gap(6).items_center().text_size(11).text_color(t.ansi1)
-        .child(div().flex_1().min_w(0).truncate().child(`${this.missingRoots.length} saved folder(s) are missing`))
+        .child(div().flex_1().min_w(0).truncate()
+          .child(readableText("git-missing-roots-status", `${this.missingRoots.length} saved folder(s) are missing`, t, 11, t.ansi1)))
         .child(div().flex_none().cursor_pointer().text_color(t.muted).hover((style) => style.bg(t.hover))
           .on_click((_event, cx) => this.forgetMissing(cx)).child("Forget")));
     }
@@ -822,9 +852,10 @@ export default class Git extends View {
     const modes = compares(file);
     const showingMarkdown = markdownPath(file.path) && this.markdown;
     const findLabel = this.find.open ? "Close find (Esc)" : showingMarkdown ? "Find in preview (Ctrl+F)" : "Find in diff (Ctrl+F)";
+    const label = `${repo.name} / ${file.path}`;
     return h_flex().flex_none().h(29).px(8).gap(4).items_center().border_b(1).border_color(t.border)
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).tooltip(`${repo.name} / ${file.path}`)
-        .child(`${repo.name} / ${file.path}`))
+      .child(div().flex_1().min_w(0).overflow_hidden().tooltip(label)
+        .child(readableText("git-changes-path", label, t, 11).truncate()))
       .when(modes.length > 1, (el) => el
         .child(this.segment("git-compare-staged", "Staged", this.compare === "staged", (_event, cx) => {
           this.compare = "staged";
@@ -853,12 +884,12 @@ export default class Git extends View {
     const selection = this.open;
     if (!selection) return div();
     if (this.fileFor(selection)?.dir) {
-      return div().p(12).text_size(12).text_color(t.muted)
-        .child("This folder is a separate Git repository. Its changes appear as their own group when it is in the scan range; use Add repository… otherwise.");
+      return div().p(12).child(readableText("git-nested-repository-hint",
+        "This folder is a separate Git repository. Its changes appear in their own group. Use Add repository… to include it if needed.", t));
     }
     if (imagePath(selection.path)) {
       if (this.image?.source) return this.imageViewport.render(this.image.source, t);
-      return div().p(12).text_color(t.muted).child(this.image?.error ?? "Loading image…");
+      return div().p(12).child(readableText("git-image-status", this.image?.error ?? "Loading image…", t, size));
     }
     if (markdownPath(selection.path) && this.markdown) {
       if (this.preview?.text) {
@@ -870,8 +901,8 @@ export default class Git extends View {
           });
         return div().size_full().p(12).child(this.find.highlight(view, this.preview.text, t));
       }
-      return div().p(12).text_color(t.muted)
-        .child(this.preview?.error ?? (this.preview ? "Empty Markdown file" : "Loading Markdown…"));
+      return div().p(12).child(readableText("git-markdown-status",
+        this.preview?.error ?? (this.preview ? "Empty Markdown file" : "Loading Markdown…"), t, size));
     }
     if (!this.diff.rows.length) return div();
     const id = `git-diff-${JSON.stringify([selection.key, selection.path, this.compare, this.wrap])}`;
@@ -890,8 +921,14 @@ export default class Git extends View {
 
   historyBody(t, cx) {
     const history = this.history, repo = this.historyRepo();
-    if (!repo) return div().p(10).text_color(t.dim).child("No Git repository");
-    const rows = history.commits.map((commit) => {
+    if (!repo) return div().p(10).child(readableText("git-history-no-repo", "No Git repository", t, 13, t.dim));
+    const query = this.historyQuery.trim().toLowerCase();
+    const matches = history.commits.filter((commit) => !query
+      || commit.subject.toLowerCase().includes(query) || commit.short.includes(query)
+      || commit.hash.includes(query) || (commit.author ?? "").toLowerCase().includes(query));
+    const selectedVisible = Boolean(history.selected) && (!query
+      || matches.some((commit) => commit.hash === history.selected.hash));
+    const rows = matches.map((commit) => {
       const selected = history.selected?.hash === commit.hash;
       return h_flex().id(`git-commit-${commit.hash}`).h(26).flex_none().px(8).gap(8).items_center().rounded(6)
         .cursor_pointer().tooltip(`${commit.short} · ${commit.author} · ${commit.authorDate}`
@@ -902,31 +939,36 @@ export default class Git extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(12).child(commit.subject));
     });
     const branches = history.branches, files = history.files, detailRows = [];
-    if (!history.selected) {
-      detailRows.push(div().p(10).text_color(t.dim).child("Select a commit to see its files and the branches that contain it"));
-    } else {
+    if (selectedVisible && !history.file && history.tab === "details") {
       const selected = history.selected;
       const rest = (selected.body ?? "").split("\n").slice(1).join("\n").trim();
-      detailRows.push(h_flex().flex_none().px(12).pt(10).gap(8).items_start()
-        .child(div().flex_1().min_w(0).text_size(13).font_medium().child(selected.subject)));
-      detailRows.push(div().flex_none().px(12).pt(4).text_size(11).text_color(t.muted)
-        .child(`${selected.author} · ${selected.authorDate}${selected.commitDate !== selected.authorDate
-          ? ` · committed ${selected.commitDate}` : ""} · ${selected.short}`));
-      if (rest) detailRows.push(div().flex_none().px(12).pt(6).text_size(12).text_color(t.muted).child(rest));
-      if (history.error) detailRows.push(div().flex_none().px(12).pt(8).text_size(11).text_color(t.ansi1).child(history.error));
-      detailRows.push(div().flex_none().px(12).pt(10).text_size(11).text_color(t.dim).child("Branches containing this commit"));
-      if (!branches) detailRows.push(div().px(12).pt(4).text_size(11).text_color(t.dim).child("Checking…"));
-      else if (!branches.local.length && !branches.remote.length) detailRows.push(div().px(12).pt(4).text_size(11).text_color(t.dim).child("None"));
+      detailRows.push(div().flex_none().px(12).pt(10)
+        .child(readableText(`git-commit-subject-${selected.hash}`, selected.subject, t, 13, t.foreground).font_medium()));
+      detailRows.push(div().flex_none().px(12).pt(4)
+        .child(readableText(`git-commit-meta-${selected.hash}`,
+          `${selected.author} · ${selected.authorDate}${selected.commitDate !== selected.authorDate
+            ? ` · committed ${selected.commitDate}` : ""} · ${selected.short}`, t, 11)));
+      if (rest) detailRows.push(div().flex_none().px(12).pt(6)
+        .child(readableText(`git-commit-body-${selected.hash}`, rest, t, 12)));
+      if (history.error) detailRows.push(div().flex_none().px(12).pt(8)
+        .child(readableText("git-commit-detail-error", history.error, t, 11, t.ansi1)));
+      detailRows.push(div().flex_none().px(12).pt(10)
+        .child(readableText("git-commit-branch-heading", "Branches containing this commit", t, 11, t.dim)));
+      if (!branches || (!branches.local.length && !branches.remote.length)) detailRows.push(div().px(12).pt(4)
+        .child(readableText("git-commit-branch-status", branches ? "None" : "Checking…", t, 11, t.dim)));
       else {
         for (const branch of branches.local) detailRows.push(this.branchRow("local", branch, t));
         for (const group of branches.remote) {
-          detailRows.push(div().flex_none().pl(20).pt(6).text_size(10).text_color(t.dim).child(group.name));
+          detailRows.push(div().flex_none().pl(20).pt(6)
+            .child(readableText(`git-commit-remote-${group.name}`, group.name, t, 10, t.dim)));
           for (const branch of group.branches) detailRows.push(this.branchRow(group.name, branch, t));
         }
       }
       if (history.tags.length) {
-        detailRows.push(div().flex_none().px(12).pt(10).text_size(11).text_color(t.dim).child("Tags"));
-        for (const tag of history.tags) detailRows.push(div().pl(20).py(2).text_size(11).text_color(t.muted).child(tag));
+        detailRows.push(div().flex_none().px(12).pt(10)
+          .child(readableText("git-commit-tag-heading", "Tags", t, 11, t.dim)));
+        for (const tag of history.tags) detailRows.push(div().pl(20).py(2)
+          .child(readableText(`git-tag-${selected?.hash}-${tag}`, tag, t, 11)));
       }
     }
     const size = settings().font_size;
@@ -934,32 +976,40 @@ export default class Git extends View {
       .child(resizable_panel().size(200).size_range(44)
         .child(v_flex().size_full().min_h(0).overflow_hidden()
           .child(div().flex_none().px(8).py(4).text_size(11).text_color(t.muted)
-            .child(`${repo.name} · ${history.ref ?? "HEAD"}${history.loading ? " · loading…" : ""}`))
+            .child(readableText("git-history-repo",
+              `${repo.name} · ${history.ref ?? "HEAD"}${history.loading ? " · loading…" : ""}`, t, 11)))
+          .child(div().id("git-commit-search").h(28).flex_none().mx(6).mb(4).px(9).flex().items_center().rounded(7)
+            .bg(t.hover).hover((style) => style.bg(t.selected)).cursor_text()
+            .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+            .child(Input.new(this.historySearch).h_full().text_size(12).text_color(t.foreground)))
           .child(div().flex_1().min_h(0).relative()
             .child(v_flex().id("git-commit-list").absolute().inset_0().overflow_y_scroll().p(6).children(rows)
-              .when(!rows.length, (el) => el.child(div().p(8).text_color(t.dim)
-                .child(history.error ?? (history.loading ? "Loading commits…" : "No commits")))))
+              .when(!rows.length, (el) => el.child(div().p(8)
+                .child(readableText("git-history-empty",
+                  history.error ?? (history.loading ? "Loading commits…" : query ? "No commits match" : "No commits"), t, 13, t.dim)))))
             .child(Scrollbar.vertical("git-commit-list").absolute().inset_0()))))
       .child(resizable_panel().size_range(64)
         .child(v_flex().size_full().min_h(0).overflow_hidden()
-          .when(Boolean(history.file), (el) => el.child(this.commitFileToolbar(t, cx)))
-          .when(Boolean(history.file) && this.find.open, (el) => el.child(this.find.render("git-find-bar", t)))
-          .when(!history.file && Boolean(history.selected), (el) => el.child(this.commitTabs(t, cx)))
+          .when(selectedVisible && Boolean(history.file), (el) => el.child(this.commitFileToolbar(t, cx)))
+          .when(selectedVisible && Boolean(history.file) && this.find.open, (el) => el.child(this.find.render("git-find-bar", t)))
+          .when(selectedVisible && !history.file, (el) => el.child(this.commitTabs(t, cx)))
           .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
-            .when(!history.file && history.selected && history.tab === "files", (el) => el
+            .when(!selectedVisible, (el) => el.child(div().p(10)
+              .child(readableText("git-history-hint", "Select a commit to view its changes", t, 12, t.dim))))
+            .when(selectedVisible && !history.file && history.tab === "files", (el) => el
               .child(v_flex().id("git-commit-files").absolute().inset_0().overflow_y_scroll().p(6)
                 .children((files ?? []).map((file) => this.commitFileRow(file, t, cx)))
-                .when(!files, (list) => list.child(div().p(8).text_size(11).text_color(t.dim).child("Checking files…")))
-                .when(files && !files.length, (list) => list.child(div().p(8).text_size(11).text_color(t.dim).child("No file changes"))))
+                .when(!files?.length, (list) => list.child(div().p(8)
+                  .child(readableText("git-commit-files-status", files ? "No file changes" : "Checking files…", t, 11, t.dim)))))
               .child(Scrollbar.vertical("git-commit-files").absolute().inset_0()))
-            .when(!history.file && (!history.selected || history.tab === "details"), (el) => el
+            .when(selectedVisible && !history.file && history.tab === "details", (el) => el
               .child(v_flex().id("git-commit-detail").absolute().inset_0().overflow_y_scroll().children(detailRows))
               .child(Scrollbar.vertical("git-commit-detail").absolute().inset_0()))
-            .when(Boolean(history.file), (el) => el
+            .when(selectedVisible && Boolean(history.file), (el) => el
               .child(this.diff.rows.length
                 ? this.diff.render(`git-commit-diff-${JSON.stringify([history.selected?.hash, history.file, this.wrap])}`,
                   this.find, t, size, this.wrap)
-                : div().p(12).text_color(t.muted).child("Loading diff…"))))));
+                : div().p(12).child(readableText("git-commit-diff-loading", "Loading diff…", t, size)))))));
   }
 
   commitTabs(t, cx) {
@@ -998,8 +1048,8 @@ export default class Git extends View {
           this.history.file = null; this.setLines([]); this.updateFindTarget(); cx.notify();
         })
         .child("←"))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted)
-        .tooltip(this.history.file).child(this.history.file))
+      .child(div().flex_1().min_w(0).overflow_hidden().tooltip(this.history.file)
+        .child(readableText("git-history-path", this.history.file, t, 11).truncate()))
       .child(action("git-commit-find", "workspace-chrome/search",
         this.find.open ? "Close find (Esc)" : "Find in diff (Ctrl+F)", this.find.open, t,
         (_event, cx) => this.find.toggle(cx)))
@@ -1016,7 +1066,15 @@ export default class Git extends View {
     const current = this.filter && this.repoFor(this.filter);
     const chip = div().id("git-filter").h(22).max_w(150).flex_none().flex().items_center().gap(4).px(6).rounded(5)
       .cursor_pointer().hover((style) => style.bg(t.hover))
-      .on_click((_event, cx) => { this.filterOpen = !this.filterOpen; cx.notify(); })
+      .on_click((_event, cx) => {
+        this.filterOpen = !this.filterOpen;
+        if (this.filterOpen) {
+          this.filterQuery = "";
+          this.filterInput.set_value("");
+          this.filterInput.focus();
+        }
+        cx.notify();
+      })
       .child(svg("mods/files/folder.svg").size(12).flex_none().text_color(t.dim))
       .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(current ? current.name : "All repositories"))
       .child(svg("mods/files/chevron-down.svg").size(10).flex_none().text_color(t.dim));
@@ -1025,19 +1083,30 @@ export default class Git extends View {
   }
 
   filterMenu(t, cx) {
+    const query = this.filterQuery.trim().toLowerCase();
+    const repos = this.shownRepos().filter((repo) => !query
+      || repo.name.toLowerCase().includes(query) || repo.root.toLowerCase().includes(query));
     const row = (id, label, active, onClick) => h_flex().id(id).h(26).flex_none().px(8).gap(6).items_center().rounded(5)
       .cursor_pointer().when(active, (el) => el.bg(t.selected)).hover((style) => style.bg(t.hover))
       .on_click((event, cx) => onClick(event, cx)).child(div().flex_1().min_w(0).truncate().child(label));
-    return v_flex().id("git-filter-list").w(240).max_h(360).overflow_y_scroll().p(5).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_md()
+    return v_flex().id("git-filter-list").w(240).p(5).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_md()
       .on_mouse_down_out((_event, cx) => { this.filterOpen = false; cx.notify(); })
-      .child(row("git-filter-all", "All repositories", !this.filter, (_event, cx) => this.setFilter(null, cx)))
-      .when(this.repos.some(repo => repo.linked && !repo.explicit), el => el.child(row("git-filter-linked",
-        this.showLinked ? "Hide linked worktrees" : "Show linked worktrees", false, (_event, cx) => this.toggleLinked(cx))))
-      .children(this.shownRepos().map((repo) => row(`git-filter-${repo.key}`,
-        `${repo.name} · ${this.status.get(repo.key)?.branch ?? repo.branch}`, this.filter === repo.key,
-        (_event, cx) => this.setFilter(repo.key, cx))))
-      .child(div().h(1).bg(t.border).my(3))
-      .when(!location().on, (el) => el.child(row("git-add-folder", "Add repository…", false, () => { this.filterOpen = false; this.addFolder(cx); })));
+      .child(div().id("git-filter-field").h(28).px(9).flex_none().flex().items_center().rounded(7)
+        .bg(t.hover).hover((style) => style.bg(t.selected)).cursor_text()
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+        .child(Input.new(this.filterInput).h_full().text_size(12).text_color(t.foreground)))
+      .child(v_flex().id("git-filter-rows").flex_1().min_h(0).max_h(300).overflow_y_scroll().pt(3)
+        .child(row("git-filter-all", "All repositories", !this.filter, (_event, cx) => this.setFilter(null, cx)))
+        .when(this.repos.some(repo => repo.linked && !repo.explicit), el => el.child(row("git-filter-linked",
+          this.showLinked ? "Hide linked worktrees" : "Show linked worktrees", false, (_event, cx) => this.toggleLinked(cx))))
+        .children(repos.map((repo) => row(`git-filter-${repo.key}`,
+          `${repo.name} · ${this.status.get(repo.key)?.branch ?? repo.branch}`, this.filter === repo.key,
+          (_event, cx) => this.setFilter(repo.key, cx))))
+        .when(query && !repos.length, (el) => el.child(div().px(8).py(6)
+          .child(readableText("git-filter-empty", "No repositories match", t, 11, t.dim))))
+        .child(div().h(1).bg(t.border).my(3))
+        .when(!location().on, (el) => el.child(row("git-add-folder", "Add repository…", false,
+          (_event, cx) => { this.filterOpen = false; this.addFolder(cx); }))));
   }
 
   targetMenu(t, cx) {
@@ -1067,9 +1136,11 @@ export default class Git extends View {
       .child(h_flex().gap(8).items_center()
         .child(Popup.new("git-target-menu", chip).anchor("bottom_left")
           .when(this.targetOpen, (el) => el.content(this.targetMenu(t, cx))))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
+        .child(div().flex_1().min_w(0).overflow_hidden()
           .tooltip(repo ? repo.root : "Choose the worktree to commit")
-          .child(repo ? (staged ? `${staged} staged` : data ? "No staged changes" : "Checking changes…") : "Choose a commit target")))
+          .child(readableText("git-commit-target-status",
+            repo ? (staged ? `${staged} staged` : data ? "No staged changes" : "Checking changes…") : "Choose a commit target",
+            t, 11, t.dim).truncate())))
       .child(h_flex().gap(8).items_center()
         .child(withInputPaste("commit-input", this, this.input,
           div().id("commit-message").w_full().h(32).px(10).flex().items_center().rounded(8)
@@ -1089,7 +1160,8 @@ export default class Git extends View {
       .child(resizable_panel().size(200).size_range(44)
         .child(div().flex_1().min_h(0).relative()
           .child(v_flex().id("git-list").absolute().inset_0().overflow_y_scroll().p(6).children(this.changeRows(t, cx))
-            .when(this.truncatedScan, (el) => el.child(div().p(8).text_size(11).text_color(t.dim).child("Repository scan stopped at its depth or count limit"))))
+            .when(this.truncatedScan, (el) => el.child(div().p(8).child(readableText("git-scan-limit",
+              "Repository scan stopped at its depth or count limit", t, 11, t.dim)))))
           .child(Scrollbar.vertical("git-list").absolute().inset_0())))
       .child(resizable_panel().size_range(64)
         .child(v_flex().size_full().min_h(0).overflow_hidden()
@@ -1097,8 +1169,8 @@ export default class Git extends View {
           .when(this.find.open, (el) => el.child(this.find.render("git-find-bar", t)))
           .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
             .child(this.previewBody(t, size))
-            .when(!this.open, (el) => el.child(div().absolute().top(6).px(12).text_size(11).text_color(t.dim)
-              .child("Select a file to view its changes"))))));
+            .when(!this.open, (el) => el.child(div().absolute().top(6).left(0).right(0).px(12)
+              .child(readableText("git-changes-hint", "Select a file to view its changes", t, 11, t.dim)))))));
   }
 
   render(cx) {
@@ -1124,14 +1196,18 @@ export default class Git extends View {
         .child(this.modeButton("git-mode-history", "History", "history", t, cx))
         .child(div().flex_1())
         .child(this.filterChip(t, cx))
-        .child(action("git-refresh", "workspace-chrome/spinner", "Refresh repositories", this.loading, t, (_event, cx) => {
-          this.refresh(cx, true);
-        }))
+        .child(action("git-refresh", "agent-session-history/refresh",
+          this.manualRefresh ? "Refreshing…" : "Refresh repositories", false, t, (_event, cx) => {
+            this.manualRefresh = true;
+            this.refresh(cx, true);
+            cx.notify();
+          }, 24, false, this.manualRefresh))
         .when(this.mode === "changes", (el) => el
           .child(action("git-expand-all", "files-explorer/expand-all", "Expand all folders", false, t, (_event, cx) => this.setFoldersExpanded(true, cx)))
           .child(action("git-collapse-all", "files-explorer/collapse-all", "Collapse all folders", false, t, (_event, cx) => this.setFoldersExpanded(false, cx)))))
       .child(this.mode === "changes" ? this.changesBody(t, cx) : this.historyBody(t, cx))
-      .when(Boolean(this.note), (el) => el.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
+      .when(Boolean(this.note), (el) => el.child(div().flex_none().px(10).pb(8)
+        .child(readableText("git-action-note", this.note, t, 11, t.ansi1))))
       .when(this.mode === "changes", (el) => el.child(this.footer(t, cx)));
     return this.find.bind(panel, cx => this.find.show(cx));
   }
