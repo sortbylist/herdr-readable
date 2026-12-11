@@ -19,7 +19,7 @@
 - Files 和 Git 的标题栏都有 Expand All 和 Collapse All。Files 批量展开普通目录，目录链接可逐个展开。Git 的 Changes 视图按工作树分组。普通仓库超过四个时默认折叠，展开后按目录树显示改动。一级目录链接指向的仓库按工作树去重。自动发现的 linked worktree 可以通过 Show linked worktrees 显示，再按需展开。上下拖动列表和预览之间的分隔线可调整两块区域的高度。两个面板都可直接预览 PNG、JPEG、WebP、GIF 和 BMP（最多 5 MiB）。图片预览支持滚轮和 `−`、`+` 缩放，放大后可以拖动，点击百分比可恢复适应面板。Git 还支持查看 diff、切换已暂存/未暂存对比、切换换行、预览 Markdown、逐文件或整个工作树暂存，以及显式选择目标工作树提交。搜索框和提交框可用右键粘贴。
 - Files 打开 Markdown 后，可用标题栏图标切换渲染预览和原始内容。Files 源码和 Git diff 都可用换行图标切换自动换行。工具栏图标有悬停说明。
 - 打开文本文件后，按 `Ctrl+F` 或点击放大镜可在当前视图查找。`Enter` 选择下一处，`Shift+Enter` 选择上一处。再次点击放大镜或按 `Esc` 关闭查找栏。Markdown Preview 保持渲染模式，按 Markdown 源码匹配，并在对应的可见文字上高亮。Herdr App 0.1.20 的预览组件无法将屏幕外的匹配项自动滚入视野。
-- Git 的 diff 保留红绿底色、Git 行号和 `@@` 分块头，可拖选多行并用 `Ctrl+C` 复制。- Git 的 History 选中提交后列出改动的文件、包含它的本地和远端分支，点击文件看该提交的 diff，沿用 Changes 的查找、换行和选择复制；点击分支切换历史起点。
+- Git 的 diff 保留红绿底色、Git 行号和 `@@` 分块头，可拖选多行并用 `Ctrl+C` 复制。- Git 的 History 选中提交后，下方面板分 Files 和 Details：Files 列出改动文件，点文件看该提交的 diff，沿用 Changes 的查找、换行和选择复制；Details 显示作者、时间和包含该提交的本地及远端分支，点击分支切换历史起点。
 - Windows 上从 Spaces 打开保存的起始目录。从 Files 打开目录或选中文件。从 Git 选中文件，若已删除则打开最近还存在的父目录。
 - 启用 Herdr 的 `copy_on_select` 时，终端拖选后松开鼠标即复制，在同一窗口的面板外松开也有效。右键菜单提供 Copy 和 Paste。
 
