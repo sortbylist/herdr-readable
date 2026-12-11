@@ -1,0 +1,26 @@
+mods/changes-readable/main.js
+  s_e97cf6980366c2::t_2b6a0d98b17d75 3-12,130,336,477,573,1010-1013,1019,1022,1027
+  s_e97cf6980366c2::t_ef007889f94894 957-958,960-966,976-995,1007,1125-1128
+README.md
+  s_e97cf6980366c2::t_eb35de1901f7b0 49
+RECIPE.md
+  s_e97cf6980366c2::t_453aacb477c68c 22
+docs/git-panel-design.md
+  s_e97cf6980366c2::t_b921bb36c4a5cf 84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6d8d2b0024e11b3f8a92ba042542296ea69e15ff89ac1f3900fb52dfb0617c67",
+  "prompts": {},
+  "sessions": {
+    "s_e97cf6980366c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a259b6-821b-70bf-a778-f32f988e31b7",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
