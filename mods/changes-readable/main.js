@@ -1,6 +1,15 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup, Scrollbar, TextView, v_resizable, resizable_panel } from "gpui-base";
-import { spaces, readTextFile, watchFolder, theme, settings, window, layout, props, pickFolder } from "herdr";
+import { spaces, readTextFile, writeTextFile, appHome, watchFolder, theme, settings, window, layout, props, pickFolder } from "herdr";
+
+// Temporary click diagnostics: which events reach the panel, the toolbar and the handlers.
+const clickLog = async (data) => {
+  const path = appHome() + "/git-clicks.log";
+  const old = await readTextFile(path).catch(() => null) ?? "";
+  const line = JSON.stringify({ at: Date.now(), active: window()?.active, ...data }) + String.fromCharCode(10);
+  const text = old + line;
+  await writeTextFile(path, text.length > 200000 ? text.slice(-100000) : text, old).catch(() => null);
+};
 import { ContentFind } from "./content-find.js";
 import { DiffView } from "./diff-view.js";
 import { withInputPaste } from "./input-paste.js";
@@ -118,7 +127,7 @@ export default class Git extends View {
     this.truncatedScan = false;
     this.autoOpened = null;
     this.markdown = false;
-    this.history = { commits: [], selected: null, files: null, file: null, branches: null, tags: [], ref: null, loading: false, error: null, at: 0, loadedRef: null };
+    this.history = { commits: [], selected: null, files: null, file: null, tab: "files", branches: null, tags: [], ref: null, loading: false, error: null, at: 0, loadedRef: null };
     this.setLines([]);
     this.find.hide();
     this.updateFindTarget();
@@ -324,7 +333,7 @@ export default class Git extends View {
 
   clearHistorySelection() {
     this.historyToken = this.commitToken = this.fileToken = null;
-    Object.assign(this.history, { ref: null, selected: null, files: null, file: null, branches: null, tags: [],
+    Object.assign(this.history, { ref: null, selected: null, files: null, file: null, tab: "files", branches: null, tags: [],
       commits: [], loading: false, error: null, at: 0, loadedRef: null });
   }
 
@@ -465,6 +474,7 @@ export default class Git extends View {
   }
 
   setMode(mode, cx) {
+    clickLog({ kind: "mode", mode, current: this.mode }).catch(() => null);
     if (this.mode === mode) return;
     this.mode = mode;
     localStorage.setItem("git.mode", mode);
@@ -560,6 +570,7 @@ export default class Git extends View {
   }
 
   pickCommitFile(path, cx) {
+    clickLog({ kind: "commit-file", path, repeat: this.history.file === path }).catch(() => null);
     if (this.history.file === path) {
       this.history.file = null;
       this.setLines([]);
@@ -914,11 +925,6 @@ export default class Git extends View {
           ? ` · committed ${selected.commitDate}` : ""} · ${selected.short}`));
       if (rest) detailRows.push(div().flex_none().px(12).pt(6).text_size(12).text_color(t.muted).child(rest));
       if (history.error) detailRows.push(div().flex_none().px(12).pt(8).text_size(11).text_color(t.ansi1).child(history.error));
-      detailRows.push(div().flex_none().px(12).pt(10).text_size(11).text_color(t.dim)
-        .child(files ? `Files changed (${files.length})` : "Files changed"));
-      if (!files) detailRows.push(div().px(12).pt(4).text_size(11).text_color(t.dim).child("Checking…"));
-      else if (!files.length) detailRows.push(div().px(12).pt(4).text_size(11).text_color(t.dim).child("No file changes"));
-      else for (const file of files) detailRows.push(this.commitFileRow(file, t, cx));
       detailRows.push(div().flex_none().px(12).pt(10).text_size(11).text_color(t.dim).child("Branches containing this commit"));
       if (!branches) detailRows.push(div().px(12).pt(4).text_size(11).text_color(t.dim).child("Checking…"));
       else if (!branches.local.length && !branches.remote.length) detailRows.push(div().px(12).pt(4).text_size(11).text_color(t.dim).child("None"));
@@ -948,9 +954,16 @@ export default class Git extends View {
       .child(resizable_panel().size_range(64)
         .child(v_flex().size_full().min_h(0).overflow_hidden()
           .when(Boolean(history.file), (el) => el.child(this.commitFileToolbar(t, cx)))
-          .when(this.find.open && Boolean(history.file), (el) => el.child(this.find.render("git-find-bar", t)))
+          .when(Boolean(history.file) && this.find.open, (el) => el.child(this.find.render("git-find-bar", t)))
+          .when(!history.file && Boolean(history.selected), (el) => el.child(this.commitTabs(t, cx)))
           .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
-            .when(!history.file, (el) => el
+            .when(!history.file && history.selected && history.tab === "files", (el) => el
+              .child(v_flex().id("git-commit-files").absolute().inset_0().overflow_y_scroll().p(6)
+                .children((files ?? []).map((file) => this.commitFileRow(file, t, cx)))
+                .when(!files, (list) => list.child(div().p(8).text_size(11).text_color(t.dim).child("Checking files…")))
+                .when(files && !files.length, (list) => list.child(div().p(8).text_size(11).text_color(t.dim).child("No file changes"))))
+              .child(Scrollbar.vertical("git-commit-files").absolute().inset_0()))
+            .when(!history.file && (!history.selected || history.tab === "details"), (el) => el
               .child(v_flex().id("git-commit-detail").absolute().inset_0().overflow_y_scroll().children(detailRows))
               .child(Scrollbar.vertical("git-commit-detail").absolute().inset_0()))
             .when(Boolean(history.file), (el) => el
@@ -958,6 +971,26 @@ export default class Git extends View {
                 ? this.diff.render(`git-commit-diff-${JSON.stringify([history.selected?.hash, history.file, this.wrap])}`,
                   this.find, t, size, this.wrap)
                 : div().p(12).text_color(t.muted).child("Loading diff…"))))));
+  }
+
+  commitTabs(t, cx) {
+    const files = this.history.files;
+    return h_flex().flex_none().h(28).px(6).gap(4).items_center().border_b(1).border_color(t.border)
+      .child(this.commitTab("git-commit-tab-files", files ? `Files (${files.length})` : "Files", "files", t, cx))
+      .child(this.commitTab("git-commit-tab-details", "Details", "details", t, cx));
+  }
+
+  commitTab(id, label, tab, t, cx) {
+    const active = this.history.tab === tab;
+    return div().id(id).h(20).px(6).flex_none().flex().items_center().rounded(4).text_size(11).cursor_pointer()
+      .bg(active ? t.selected : t.raised).text_color(active ? t.foreground : t.muted)
+      .hover((style) => style.bg(t.hover))
+      .on_click((_event, cx) => {
+        clickLog({ kind: "tab", tab }).catch(() => null);
+        this.history.tab = tab;
+        cx.notify();
+      })
+      .child(label);
   }
 
   commitFileRow(file, t, cx) {
@@ -971,22 +1004,27 @@ export default class Git extends View {
 
   commitFileToolbar(t, cx) {
     return h_flex().flex_none().h(29).px(8).gap(4).items_center().border_b(1).border_color(t.border)
+      .on_mouse_down("left", () => clickLog({ kind: "toolbar-down" }).catch(() => null))
       .child(div().id("git-commit-file-back").flex_none().px(4).rounded(4).cursor_pointer().text_color(t.muted)
         .hover((style) => style.bg(t.hover)).accessibility_label("Back to the commit").tooltip("Back to the commit")
-        .on_mouse_down("left", (_event, cx) => { this.history.file = null; this.setLines([]); this.updateFindTarget(); cx.notify(); })
+        .on_click((_event, cx) => {
+          clickLog({ kind: "commit-back" }).catch(() => null);
+          this.history.file = null; this.setLines([]); this.updateFindTarget(); cx.notify();
+        })
         .child("←"))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted)
         .tooltip(this.history.file).child(this.history.file))
       .child(action("git-commit-find", "workspace-chrome/search",
         this.find.open ? "Close find (Esc)" : "Find in diff (Ctrl+F)", this.find.open, t,
-        () => this.find.toggle(cx), 24, true))
+        () => { clickLog({ kind: "find-handler" }).catch(() => null); this.find.toggle(cx); }))
       .child(action("git-commit-wrap", "changes-readable/word-wrap",
         this.wrap ? "Turn off word wrap" : "Turn on word wrap", this.wrap, t, () => {
+          clickLog({ kind: "wrap-handler", next: !this.wrap }).catch(() => null);
           this.wrap = !this.wrap;
           this.diff.selectedRows.clear();
           localStorage.setItem("diff.wrap", String(this.wrap));
           cx.notify();
-        }, 24, true));
+        }));
   }
 
   filterChip(t, cx) {
@@ -1084,6 +1122,10 @@ export default class Git extends View {
     const panel = v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, (el) => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .track_focus(this.handle)
+      .on_mouse_down("left", (event) => clickLog({ kind: "panel-down",
+        x: Math.round(event.position?.x ?? -1), y: Math.round(event.position?.y ?? -1) }).catch(() => null))
+      .on_click((event) => clickLog({ kind: "panel-click",
+        x: Math.round(event.position?.x ?? -1), y: Math.round(event.position?.y ?? -1) }).catch(() => null))
       .on_key_down((event, cx) => {
         if (event.key === "escape" && this.pasteOpen) {
           this.pasteOpen = false;
