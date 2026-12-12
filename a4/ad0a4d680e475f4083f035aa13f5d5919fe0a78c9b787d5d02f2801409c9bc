@@ -1,0 +1,19 @@
+mods/changes-readable/main.js
+  s_2b544426e72c27::t_9aec5fe688dc35 287,736,769,850,988-989,1250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a4ad0a4d680e475f4083f035aa13f5d5919fe0a78c9b787d5d02f2801409c9bc",
+  "prompts": {},
+  "sessions": {
+    "s_2b544426e72c27": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a26450-b933-77ee-9932-cb8ba548a369",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
