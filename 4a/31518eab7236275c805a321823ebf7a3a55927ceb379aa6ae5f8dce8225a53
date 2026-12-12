@@ -1,0 +1,27 @@
+RECIPE.md
+  s_2b544426e72c27::t_0ec3c2b57753cb 40
+Install.ps1
+  s_2b544426e72c27::t_0967217c60d26c 30-35,107-109,114-117,119-122,124,126,137-138,153,157
+  s_2b544426e72c27::t_92c7e18c779c47 110,112-113,118
+  s_2b544426e72c27::t_574c7c5f34c507 154-156,158-169
+mods/agent-session-history/check-deps.cjs
+  s_2b544426e72c27::t_9d8c45ea8bdfcf 1-25
+tests/claude-deps.test.cjs
+  s_2b544426e72c27::t_eb82d826602acd 1-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4a31518eab7236275c805a321823ebf7a3a55927ceb379aa6ae5f8dce8225a53",
+  "prompts": {},
+  "sessions": {
+    "s_2b544426e72c27": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a26450-b933-77ee-9932-cb8ba548a369",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
