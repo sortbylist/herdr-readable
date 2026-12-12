@@ -58,13 +58,14 @@ function readableText(id, text, t, size = 12, color) {
 }
 
 function buildTree(files) {
-  const root = { path: "", name: "", folders: new Map(), files: [] };
+  const root = { path: "", name: "", folders: new Map(), files: [], count: 0 };
   for (const file of files) {
     const parts = file.path.split("/"), name = parts.pop();
     let folder = root;
     for (const part of parts) {
       if (!folder.folders.has(part)) {
         folder.folders.set(part, { path: folder.path ? `${folder.path}/${part}` : part, name: part, folders: new Map(), files: [] });
+        root.count++; // Every folder of the worktree, so the header need not walk the tree per frame.
       }
       folder = folder.folders.get(part);
     }
@@ -529,8 +530,9 @@ export default class Git extends View {
   }
 
   allFoldersOpen(repo) {
-    const paths = this.folderPaths(repo), open = this.expandedFolders.get(repo.key);
-    return paths.length > 0 && paths.every(path => open?.has(path));
+    const tree = this.status.get(repo.key)?.tree, open = this.expandedFolders.get(repo.key);
+    if (!tree?.count || open?.size !== tree.count) return false;
+    return this.folderPaths(repo).every(path => open.has(path));
   }
 
   toggleRepoFolders(repo, cx) {
