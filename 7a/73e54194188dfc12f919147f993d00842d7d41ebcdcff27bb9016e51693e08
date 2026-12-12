@@ -1,0 +1,37 @@
+mods/changes-readable/git.js
+  s_2b544426e72c27::t_0deb47dda381a0 121,124-128
+  s_2b544426e72c27::t_c2e02e61907e0c 122-123,131-145
+  s_2b544426e72c27::t_f2698139a5d6cc 129,164-170,173,184-185,198,203
+  s_2b544426e72c27::t_adbb8384683545 36
+  s_e97cf6980366c2::t_55d7ba13d43696 130
+mods/changes-readable/git.test.cjs
+  s_2b544426e72c27::t_1dd66a4432aaef 1-21,23-56,84,93-97
+  s_2b544426e72c27::t_5d5790ceb9d7f7 57-79,85-92
+  s_2b544426e72c27::t_26aa6736525caa 80
+  s_2b544426e72c27::t_bda8951596fbd8 22
+  s_2b544426e72c27::t_573f571ca1b739 81-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7a73e54194188dfc12f919147f993d00842d7d41ebcdcff27bb9016e51693e08",
+  "prompts": {},
+  "sessions": {
+    "s_2b544426e72c27": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a26450-b933-77ee-9932-cb8ba548a369",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_e97cf6980366c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a259b6-821b-70bf-a778-f32f988e31b7",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
