@@ -33,7 +33,7 @@ export function parseStatus(text) {
       continue;
     }
     if (raw[0] === "u") {
-      const fields = raw.split(" "), xy = fields[1] ?? "UU";
+      const fields = raw.split(" ");
       files.push({ path: fields.slice(10).join(" "), kind: "u", letter: "U",
         conflict: true, staged: true, unstaged: true, add: 0, del: 0 });
       continue;
@@ -118,9 +118,31 @@ export async function commit(repo, message) {
   return writing(repo, ["commit", "-m", message]);
 }
 
-export async function diff(repo, path, mode) {
-  return git(repo, ["--literal-pathspecs", "diff", ...(mode === "staged" ? ["--cached"] : []),
-    "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--", path]);
+// The whole change since the last commit: HEAD against the working tree (IDEA's Local Changes view).
+export async function diff(repo, path, { hasHead, staged }) {
+  const flags = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--", path];
+  const result = await git(repo, ["--literal-pathspecs", "diff", ...(hasHead ? ["HEAD"] : []), ...flags]);
+  // Without a HEAD there is nothing to compare the index against, and an empty working-tree diff
+  // means the index matches the file, so the staged content keeps both sides equal.
+  if (hasHead || result.code !== 0 || result.stdout.trim() || !staged) return result;
+  return git(repo, ["--literal-pathspecs", "diff", "--cached", ...flags]);
+}
+
+// What HEAD points at now, re-read right before a commit.
+export async function head(repo) {
+  const [ref, oid] = await Promise.all([
+    git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => null),
+    git(repo, ["rev-parse", "HEAD"]).catch(() => null),
+  ]);
+  return ref?.code === 0 && oid?.code === 0 ? { branch: ref.stdout.trim(), head: oid.stdout.trim() } : null;
+}
+
+// Whether the branch or HEAD moved since the panel's snapshot, so a commit must wait for a refresh.
+export function revisionChanged(snapshot, fresh) {
+  if (!snapshot || !fresh) return false;
+  const detached = (name) => name === "HEAD" || name === "(detached)";
+  return snapshot.head !== fresh.head
+    || (detached(snapshot.branch) ? !detached(fresh.branch) : snapshot.branch !== fresh.branch);
 }
 
 export async function show(repo, spec) {
@@ -139,12 +161,16 @@ export async function log(repo, ref, limit = 60) {
   });
 }
 
-// Git's empty tree: a root commit is compared against it, everything else against its first parent.
-const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-const commitBase = (commit) => commit.parents?.[0] ?? EMPTY_TREE;
+// diff-tree --root uses the empty tree in the repository’s object format.
+function commitComparison(commit) {
+  const parent = commit.parents?.[0];
+  return parent
+    ? ["diff", parent, commit.hash]
+    : ["diff-tree", "--root", "-r", "--no-commit-id", commit.hash];
+}
 
 export async function commitFiles(repo, commit) {
-  const result = await git(repo, ["diff", "--name-status", "-z", "--no-renames", commitBase(commit), commit.hash]);
+  const result = await git(repo, [...commitComparison(commit), "--name-status", "-z", "--no-renames"]);
   if (result.code !== 0) throw new Error(result.stderr || "git diff failed");
   const fields = result.stdout.split("\0"), files = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
@@ -155,8 +181,8 @@ export async function commitFiles(repo, commit) {
 }
 
 export async function commitFileDiff(repo, commit, path) {
-  return git(repo, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
-    commitBase(commit), commit.hash, "--", path]);
+  return git(repo, ["--literal-pathspecs", ...commitComparison(commit), "-p", "--no-color",
+    "--no-ext-diff", "--no-textconv", "--no-renames", "--", path]);
 }
 
 export async function branchesContaining(repo, hash) {
@@ -169,12 +195,12 @@ export async function branchesContaining(repo, hash) {
     const [ref, symref, head] = line.split("\0");
     if (!ref || symref) continue; // origin/HEAD and other symbols point at a branch already listed.
     const parts = ref.split("/");
-    if (parts[1] === "heads") local.push({ name: parts.slice(2).join("/"), current: head === "*" });
+    if (parts[1] === "heads") local.push({ name: parts.slice(2).join("/"), ref, current: head === "*" });
     else if (parts[1] === "tags") tags.push(parts.slice(2).join("/"));
     else if (parts[1] === "remotes") {
       const remoteName = parts[2];
       if (!remote.has(remoteName)) remote.set(remoteName, []);
-      remote.get(remoteName).push({ name: parts.slice(2).join("/") });
+      remote.get(remoteName).push({ name: parts.slice(2).join("/"), ref });
     }
   }
   return { local, remote: [...remote].map(([name, branches]) => ({ name, branches })), tags };
