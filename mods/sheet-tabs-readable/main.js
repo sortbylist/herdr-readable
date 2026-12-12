@@ -368,7 +368,9 @@ export default class Tabs extends View {
           if (active >= 0) this.reveal(active);
           cx.notify();
         })
-        .child(h_flex().h_full().items_end().flex_none().ml(-this.offset).children(shown.map(item)))
+        // Shifted, not margined: a negative margin would shrink this box to the
+        // strip's visible width, so the room it reports would follow the offset.
+        .child(h_flex().relative().left(-this.offset).h_full().items_end().flex_none().children(shown.map(item)))
         // Herdr's own bar: a 6 px thumb 4 px into a 9 px lane, cut off by it,
         // in the foreground at 35% (55% while dragged).
         .when(max > 0 && (this.hot || this.drag), el => el.child(
