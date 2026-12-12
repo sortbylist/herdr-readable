@@ -123,7 +123,6 @@ export default class Git extends View {
     this.repos = saved?.repos ?? [];
     this.aliases = saved?.aliases ?? [];
     this.status = saved?.status ?? new Map();
-    this.unverified = new Set(this.status.keys());
     this.fileCache = new Map();
     this.refCache = new Map();
     this.rememberedRepo = localStorage.getItem(`git.historyRepo.${space}`) ?? null;
@@ -285,7 +284,7 @@ export default class Git extends View {
     this.truncatedScan = found.truncated;
     if (this.filter && !keys.has(this.filter)) this.filter = null;
     if (this.historyRepo()?.key !== previous) this.clearHistorySelection();
-    for (const state of [this.status, this.expandedRepos, this.expandedFolders, this.unverified]) {
+    for (const state of [this.status, this.expandedRepos, this.expandedFolders]) {
       for (const repoKey of state.keys()) if (!keys.has(repoKey)) state.delete(repoKey);
     }
     if (this.open && !keys.has(this.open.key)) this.closePreview(cx);
@@ -312,7 +311,6 @@ export default class Git extends View {
         const data = await git.readRepo(repo, nested, windows);
         if (!current()) return;
         this.status.set(repo.key, { ...data, tree: buildTree(data.files) });
-        this.unverified.delete(repo.key);
         if (this.open?.key === repo.key) {
           const file = this.fileFor(this.open);
           if (!file) this.closePreview(cx);
@@ -735,7 +733,7 @@ export default class Git extends View {
   }
 
   async mutate(repo, run, cx) {
-    if (this.busy || this.unverified.has(repo.key) || key() !== this.spaceKey) return;
+    if (this.busy || key() !== this.spaceKey) return;
     const visit = this.visit;
     this.busy = true;
     this.note = null;
@@ -768,7 +766,7 @@ export default class Git extends View {
 
   commit(cx) {
     const repo = this.repoFor(this.target), message = this.message.trim();
-    if (!repo || !message || this.busy || this.unverified.has(repo.key) || key() !== this.spaceKey || !stagedCount(this.status.get(repo.key))) return;
+    if (!repo || !message || this.busy || key() !== this.spaceKey || !stagedCount(this.status.get(repo.key))) return;
     const visit = this.visit, spaceId = this.space;
     this.busy = true;
     this.note = null;
@@ -849,8 +847,7 @@ export default class Git extends View {
   repoHeader(repo, indent, t, cx) {
     const data = this.status.get(repo.key), files = data?.files ?? [];
     const closed = !this.expandedRepos.has(repo.key), staged = stagedCount(data);
-    const checked = !this.unverified.has(repo.key);
-    const canStage = checked && !closed && !data?.limited && files.some(stageable);
+    const canStage = !closed && !data?.limited && files.some(stageable);
     return h_flex().id(`git-repo-${repo.key}`).h(30).flex_none().pl(6 + indent).pr(6).gap(6).items_center().rounded(6)
       .cursor_pointer().tooltip(repo.root).accessibility_label(`${closed ? "Expand" : "Collapse"} ${repo.name}`)
       .hover(style => style.bg(t.hover)).on_click((_event, cx) => {
@@ -988,8 +985,8 @@ export default class Git extends View {
     return h_flex().flex_none().h(29).px(8).gap(4).items_center().border_b(1).border_color(t.border)
       .child(div().flex_1().min_w(0).overflow_hidden().tooltip(label)
         .child(readableText("git-changes-path", label, t, 11).truncate()))
-      .when(!this.unverified.has(repo.key) && stageable(file), (el) => el.child(action("git-stage-file", "workspace-chrome/plus", "Stage file", false, t, (_event, cx) => this.stageSelection(cx))))
-      .when(!this.unverified.has(repo.key) && file.staged && !file.conflict, (el) => el.child(action("git-unstage-file", "workspace-chrome/minus", "Unstage file", false, t, (_event, cx) => this.unstageSelection(cx))))
+      .when(stageable(file), (el) => el.child(action("git-stage-file", "workspace-chrome/plus", "Stage file", false, t, (_event, cx) => this.stageSelection(cx))))
+      .when(file.staged && !file.conflict, (el) => el.child(action("git-unstage-file", "workspace-chrome/minus", "Unstage file", false, t, (_event, cx) => this.unstageSelection(cx))))
       .when(markdownPath(file.path), (el) => el
         .child(action("git-show-diff", "workspace-chrome/git-compare", "Diff", !this.markdown, t, (_event, cx) => this.showMarkdown(false, cx)))
         .child(action("git-show-markdown", "workspace-chrome/file-text", "Markdown preview", this.markdown, t, (_event, cx) => this.showMarkdown(true, cx))))
@@ -1250,7 +1247,7 @@ export default class Git extends View {
   footer(t, cx) {
     const repo = this.repoFor(this.target), data = repo ? this.status.get(repo.key) : null;
     const staged = stagedCount(data);
-    const enabled = Boolean(this.message.trim() && repo && staged && !this.busy && !this.unverified.has(repo.key));
+    const enabled = Boolean(this.message.trim() && repo && staged && !this.busy);
     const chip = div().id("git-target").h(32).px(8).flex_none().max_w(150).flex().items_center().gap(4)
       .rounded(8).border_1().border_color(t.border).cursor_pointer().hover((style) => style.bg(t.hover))
       .tooltip(repo ? `${repo.root} · ${data?.branch ?? repo.branch} · ${staged} staged` : "Choose a worktree")
