@@ -18,7 +18,7 @@
 - Session history 居中打开 680 × 478 px 搜索框。本机 Windows 的 Codex、Claude Code 和 Pi 显示各自历史，界面每页最多 50 条。默认选中 `CWD`，只看从所选 Space 的起始目录启动的会话。目录属于 Git 仓库时可选 `Repo`，查看同一仓库内的会话，包括关联的 worktree。`All` 不限目录，没有目录上下文时范围栏只显示 `All`。可按标题、目录或 ID 搜索，按开始或最近更新时间排序。模块内按机器、目录和 Agent 缓存列表 30 秒，并串行预加载其余 Agent；关闭弹窗后重新打开仍复用缓存。缓存过期时先显示旧列表，再后台刷新并保留当前页和选中行。Codex 和 Claude Code 有 `Active / Archived` 筛选；每行「⋯」菜单可归档 Active 会话，归档成功后可撤销。点击 Archived 项会直接取消归档，不显示额外按钮或行尾菜单。Pi 始终单列显示，不区分 Active / Archived。远端 Agent 或列表读取失败时使用原生会话选择。
 - Files 的 Expand All 和 Collapse All 批量开合普通目录，目录链接可逐个展开。Git 的 Changes 视图首次只自动展开单仓的第一层。Expand one level 展开当前视图的工作树一级，Collapse all groups 收起分组。单击组标题只开合本组，并保留手动展开的目录。切回 Space 时恢复改动列表和目录展开状态，再后台刷新。一级目录链接指向的仓库按工作树去重。自动发现的 linked worktree 可以通过 Show linked worktrees 显示，再按需展开。上下拖动列表和预览之间的分隔线可调整两块区域的高度。两个面板都可直接预览 PNG、JPEG、WebP、GIF 和 BMP（最多 5 MiB）。图片预览支持滚轮和 `−`、`+` 缩放，放大后可以拖动，点击百分比可恢复适应面板。Git 还支持查看 diff、切换换行、预览 Markdown、逐文件或整个工作树暂存，以及显式选择目标工作树提交。预览只是 HEAD 与工作区的比较，不再区分已暂存与未暂存；提交前会重新核对分支与 HEAD。Git 的提交搜索框和提交框可用右键粘贴。
 - Files 打开 Markdown 后，可用标题栏图标切换渲染预览和原始内容。Files 源码和 Git diff 都可用换行图标切换自动换行。工具栏图标有悬停说明。
-- 打开文本文件后，按 `Ctrl+F` 或点击放大镜可在当前视图查找。`Enter` 选择下一处，`Shift+Enter` 选择上一处。再次点击放大镜或按 `Esc` 关闭查找栏。Markdown Preview 保持渲染模式，按 Markdown 源码匹配，并在对应的可见文字上高亮。Herdr App 0.1.20 的预览组件无法将屏幕外的匹配项自动滚入视野。
+- 打开文本文件后，按 `Ctrl+F` 或点击放大镜可在当前视图查找。`Enter` 选择下一处，`Shift+Enter` 选择上一处。再次点击放大镜或按 `Esc` 关闭查找栏。Markdown Preview 保持渲染模式，按 Markdown 源码匹配，并在对应的可见文字上高亮；屏幕外的匹配项不会自动滚入视野。
 - 文件列表本身也能搜索：按 `Ctrl+F` 或点标题栏放大镜，输入即过滤当前 Space 目录下的文件名和目录名。结果按相对路径合并成树，共用父目录只显示一次。直接命中目录时默认只显示该目录，点击箭头或目录名原地展开、再点收起。点击文件打开预览，返回后仍是这批搜索结果；`Enter` 打开第一个文件结果，`Esc` 关闭搜索回到普通文件树。Git 仓库按关键词查询路径并遵循 `.gitignore`，普通目录按相对路径匹配。面板最多显示 300 条命中，提示结果过多时可继续输入关键词，在整个搜索范围内重新查找。搜索栏打开时展开/折叠按钮暂时隐藏；打开文件后的 `Ctrl+F` 仍是文件内查找。
 - Git 的 diff 保留红绿底色、Git 行号和 `@@` 分块头，可拖选多行并用 `Ctrl+C` 复制。
 - Git 的 History 选中提交后，下方面板分 Files 和 Details：Files 列出改动文件，点文件看该提交的 diff，沿用 Changes 的查找、换行和选择复制；Details 显示作者、时间和包含该提交的本地及远端分支，点击分支切换历史起点。提交列表上方的搜索框按提交消息、哈希或作者过滤已加载的最近 60 条提交。提交详情中的标题、消息、作者和时间可选择复制，分支行用于切换历史起点。
@@ -35,7 +35,7 @@
 
 ## Watch out
 
-适配基准为 Herdr App 0.1.20 和 Core 0.1.23。复制 `layouts/` 和各 `mods/<name>/`，自带的 Herdr 模块由目标 App 提供。若安装时改模块名，也要更新自引用的浮层名称、资源路径和脚本路径。
+适配基准为 Herdr App 0.1.21 和 Core 0.1.23。复制 `layouts/` 和各 `mods/<name>/`，自带的 Herdr 模块由目标 App 提供。若安装时改模块名，也要更新自引用的浮层名称、资源路径和脚本路径。
 
 Explorer 只用于本机可识别的 Windows 路径。终端应用捕获鼠标时，可用 Herdr 的 Shift 拖动选区。本机 Windows 的内联会话列表使用 `node`。Codex 使用 `codex app-server`，Claude Code 使用安装脚本准备的 Claude Agent SDK，Pi 使用 `PATH` 中 npm 安装的 Pi SDK。配套重启恢复需要 PowerShell 7 和已安装、已配置的 Agent。
 
