@@ -882,7 +882,7 @@ export default class Git extends View {
           this.allFoldersOpen(repo) ? "files-explorer/collapse-all" : "files-explorer/expand-all",
           this.allFoldersOpen(repo) ? "Collapse this worktree's folders" : "Expand this worktree's folders", false, t,
           (_event, cx) => { cx.stop_propagation(); this.toggleRepoFolders(repo, cx); }, 22)))
-      .when(checked && !closed && staged > 0,
+      .when(!closed && staged > 0,
         el => el.child(action(`git-unstage-all-${repo.key}`, "workspace-chrome/minus", "Unstage all changes in this worktree", false, t,
           (_event, cx) => { cx.stop_propagation(); this.mutate(repo, () => git.unstageAll(repo), cx); }, 22)));
   }
