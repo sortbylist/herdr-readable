@@ -17,8 +17,18 @@ const key = () => JSON.stringify(location());
 const countLines = (text) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
 const markdownPath = (path) => /\.(?:md|markdown|mdown|mkd)$/i.test(path ?? "");
 const stagedCount = data => data?.staged ?? 0;
+const optionalWorktree = repo => repo?.kind === "linked" && !repo.explicit;
 const stageable = file => file.unstaged && !file.dir && !file.conflict;
-const POLL_MS = 60000, WATCH_LIMIT = 8, STATUS_CONCURRENCY = 2;
+const POLL_MS = 60000, WATCH_LIMIT = 8, STATUS_CONCURRENCY = 2, MAX_DIFF_LINES = 1500;
+const shorten = (line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line;
+
+// Keep only the first lines of a diff: exec returns up to 8 MiB and the view shows 1,500.
+function diffLines(stdout) {
+  const all = stdout.replace(/\n$/, "").split("\n", MAX_DIFF_LINES + 64), first = all.findIndex((line) => line.startsWith("@@"));
+  return first < 0
+    ? [all.find((line) => line.startsWith("Binary files ")) ?? "No text diff available"]
+    : all.slice(first, first + MAX_DIFF_LINES);
+}
 
 function findNode(node, id) {
   if (node?.id === id) return node;
@@ -27,7 +37,6 @@ function findNode(node, id) {
     if (hit) return hit;
   }
 }
-const compares = (file) => file ? [...(file.staged ? ["staged"] : []), ...(file.unstaged ? ["unstaged"] : [])] : [];
 
 function action(id, icon, label, active, t, onClick, size = 24, press = false, spin = false) {
   return div().id(id).size(size).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
@@ -69,7 +78,7 @@ export default class Git extends View {
     this.mode = localStorage.getItem("git.mode") === "history" ? "history" : "changes";
     this.handle = cx.focus_handle();
     this.diff = new DiffView(cx);
-    this.diffText = "";
+    this.diffSource = "";
     this.diffTarget = { select: (range) => this.diff.reveal(range) };
     this.find = new ContentFind(this.handle, cx);
     this.imageViewport = new ImageViewport();
@@ -92,17 +101,29 @@ export default class Git extends View {
     this.input.on("submit", (_event, cx) => this.commit(cx));
     this.input.on("focus", (_event, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_event, cx) => { this.typing = false; this.saveDraft(); cx.notify(); });
+    this.spaceViews = new Map();
     this.reset("", null);
     cx.timer.every(500, cx => this.tick(cx));
   }
 
   reset(spaceKey, space) {
     for (const watch of this.watchers?.values() ?? []) watch.pending?.cancel();
+    if (this.space) this.spaceViews.set(this.space, {
+      key: this.spaceKey, repos: this.repos, aliases: this.aliases, status: this.status,
+      expandedRepos: this.expandedRepos, expandedFolders: this.expandedFolders,
+      initialized: this.reposInitialized, filter: this.filter, target: this.target,
+    });
+    const live = new Set(spaces().map(entry => entry.id));
+    for (const id of this.spaceViews.keys()) if (!live.has(id)) this.spaceViews.delete(id);
+    const previous = this.spaceViews.get(space);
+    const saved = previous?.key === spaceKey ? previous : null;
+    this.spaceViews.delete(space);
     this.spaceKey = spaceKey;
     this.space = space ?? null;
-    this.repos = [];
-    this.aliases = [];
-    this.status = new Map();
+    this.repos = saved?.repos ?? [];
+    this.aliases = saved?.aliases ?? [];
+    this.status = saved?.status ?? new Map();
+    this.unverified = new Set(this.status.keys());
     this.fileCache = new Map();
     this.refCache = new Map();
     this.rememberedRepo = localStorage.getItem(`git.historyRepo.${space}`) ?? null;
@@ -114,20 +135,21 @@ export default class Git extends View {
     this.pending = new Set();
     this.due = new Map();
     this.watchers = new Map();
-    this.historyToken = this.commitToken = null;
+    this.historyToken = this.commitToken = this.refsToken = null;
     this.open = null;
-    this.compare = "unstaged";
-    this.folders = new Set();
-    this.expandedRepos = new Set();
+    this.expandedFolders = saved?.expandedFolders ?? new Map();
+    this.expandedRepos = saved?.expandedRepos ?? new Set();
+    this.hoveredRepo = null;
     this.showLinked = localStorage.getItem(`git.linked.${space}`) === "true";
-    this.reposInitialized = false;
-    this.target = null;
-    this.targetCheck = null;
+    this.reposInitialized = saved?.initialized ?? false;
+    this.target = saved?.target ?? null;
+    this.targetCheck = stagedCount(this.status.get(this.target)) ? this.target : null;
     this.message = "";
     this.input.set_value("");
     this.note = null;
-    this.filter = null;
+    this.filter = saved?.filter ?? null;
     this.filterOpen = false;
+    this.pasteOpen = false;
     this.filterQuery = "";
     this.filterInput?.set_value("");
     this.historyQuery = "";
@@ -168,7 +190,7 @@ export default class Git extends View {
   }
 
   tick(cx) {
-    const body = findNode(layout(), "panel-body"), panel = findNode(layout(), "panel");
+    const tree = layout(), body = findNode(tree, "panel-body"), panel = findNode(tree, "panel");
     const shown = !props()?.bare || !body || (!panel?.hidden && body.active === "changes");
     const active = shown && window()?.active !== false;
     if (active && this.wasActive === false) this.due.clear();
@@ -179,7 +201,8 @@ export default class Git extends View {
     }
     const now = Date.now();
     if (active && now >= this.discoverAt) this.refresh(cx);
-    const eligible = this.visibleRepos().filter(repo => this.expandedRepos.has(repo.key));
+    const eligible = this.visibleRepos().filter(repo => this.expandedRepos.has(repo.key)
+      && (repo.kind !== "submodule" || !repo.parent || this.filter === repo.key || this.expandedRepos.has(repo.parent)));
     const watchable = active && this.mode === "changes" ? eligible.filter(repo => !repo.on).slice(0, WATCH_LIMIT) : [];
     for (const [repoKey, watch] of this.watchers) {
       if (watchable.some(repo => repo.key === repoKey)) continue;
@@ -208,6 +231,7 @@ export default class Git extends View {
       this.manualRefresh = false;
       return;
     }
+    if (force) this.manualRefresh = true;
     if (this.loading) {
       if (force) this.refreshAgain = true;
       return;
@@ -220,6 +244,10 @@ export default class Git extends View {
       this.note = null;
       this.due.clear();
       this.refCache.clear();
+      this.refsToken = null;
+      this.history.branches = null;
+      this.history.tags = [];
+      this.history.refError = null;
       this.history.at = 0;
     }
     cx.spawn(async cx => {
@@ -234,7 +262,14 @@ export default class Git extends View {
       } finally {
         if (current()) {
           this.loading = false;
-          this.tick(cx);
+          if (this.refreshAgain) {
+            this.refreshAgain = false;
+            this.refresh(cx, true);
+          } else {
+            this.manualRefresh = false;
+            if (force && this.mode === "history") this.loadHistory(cx);
+            this.tick(cx);
+          }
           cx.notify();
         }
       }
@@ -250,13 +285,15 @@ export default class Git extends View {
     this.truncatedScan = found.truncated;
     if (this.filter && !keys.has(this.filter)) this.filter = null;
     if (this.historyRepo()?.key !== previous) this.clearHistorySelection();
-    for (const repoKey of this.status.keys()) if (!keys.has(repoKey)) this.status.delete(repoKey);
+    for (const state of [this.status, this.expandedRepos, this.expandedFolders, this.unverified]) {
+      for (const repoKey of state.keys()) if (!keys.has(repoKey)) state.delete(repoKey);
+    }
     if (this.open && !keys.has(this.open.key)) this.closePreview(cx);
     if (this.target && !keys.has(this.target)) { this.saveDraft(); this.target = null; this.loadDraft(); }
-    const regular = this.repos.filter(repo => !repo.linked || repo.explicit);
+    const regular = this.repos.filter(repo => repo.kind !== "submodule" && !optionalWorktree(repo));
     if (!this.reposInitialized && regular.length) {
       this.reposInitialized = true;
-      if (regular.length <= 4) for (const repo of regular) this.expandedRepos.add(repo.key);
+      if (regular.length === 1) this.expandedRepos.add(regular[0].key);
       if (!this.target && regular.length === 1) { this.target = regular[0].key; this.loadDraft(); }
     }
   }
@@ -274,16 +311,14 @@ export default class Git extends View {
       try {
         const data = await git.readRepo(repo, nested, windows);
         if (!current()) return;
-        this.status.set(repo.key, data);
+        this.status.set(repo.key, { ...data, tree: buildTree(data.files) });
+        this.unverified.delete(repo.key);
         if (this.open?.key === repo.key) {
           const file = this.fileFor(this.open);
           if (!file) this.closePreview(cx);
-          else {
-            if (!compares(file).includes(this.compare)) this.compare = compares(file).at(-1) ?? "unstaged";
-            this.reloadPreview(cx);
-          }
-        } else if (!this.open && !this.autoOpened && this.visibleRepos().length === 1 && this.visibleRepos()[0].key === repo.key) {
-          const first = data.files.find(file => !file.dir);
+          else this.reloadPreview(cx);
+        } else if (this.mode === "changes" && this.expandedRepos.has(repo.key) && !this.open && !this.autoOpened && this.visibleRepos().length === 1 && this.visibleRepos()[0].key === repo.key) {
+          const first = data.files.find(file => !file.dir && !file.path.includes("/"));
           if (first) { this.autoOpened = true; this.pick(repo.key, first.path, cx, false); }
         }
       } catch (error) {
@@ -321,9 +356,11 @@ export default class Git extends View {
     this.preview = null;
     this.image = null;
     this.imageViewport.reset();
-    this.setLines([]);
-    this.find.hide();
-    this.updateFindTarget();
+    if (this.mode === "changes") {
+      this.setLines([]);
+      this.find.hide();
+      this.updateFindTarget();
+    }
     cx.notify();
   }
 
@@ -336,7 +373,11 @@ export default class Git extends View {
   }
 
   shownRepos() {
-    return this.repos.filter(repo => this.showLinked || !repo.linked || repo.explicit);
+    return this.showLinked ? this.repos : this.repos.filter(repo => !this.hiddenWorktree(repo));
+  }
+
+  hiddenWorktree(repo) {
+    return optionalWorktree(repo) || (repo?.kind === "submodule" && !repo.explicit && optionalWorktree(this.repoFor(repo.parent)));
   }
 
   visibleRepos() {
@@ -350,16 +391,22 @@ export default class Git extends View {
   }
 
   clearHistorySelection() {
-    this.historyToken = this.commitToken = this.fileToken = null;
+    this.historyToken = this.commitToken = this.fileToken = this.refsToken = null;
     Object.assign(this.history, { ref: null, selected: null, files: null, file: null, tab: "files", branches: null, tags: [],
-      commits: [], loading: false, error: null, at: 0, loadedRef: null });
+      commits: [], loading: false, error: null, refError: null, at: 0, loadedRef: null });
+    if (this.mode === "history") {
+      this.find.hide();
+      this.setLines([]);
+      this.updateFindTarget();
+    }
   }
 
   toggleLinked(cx) {
     this.showLinked = !this.showLinked;
     localStorage.setItem(`git.linked.${this.space}`, String(this.showLinked));
-    const hidden = repoKey => !this.showLinked && this.repos.some(repo => repo.key === repoKey && repo.linked && !repo.explicit);
+    const hidden = repoKey => !this.showLinked && this.hiddenWorktree(this.repoFor(repoKey));
     if (hidden(this.filter)) this.setFilter(null, cx);
+    else if (hidden(this.rememberedRepo)) this.clearHistorySelection();
     if (hidden(this.open?.key)) this.closePreview(cx);
     if (hidden(this.target)) this.pickTarget(null, cx);
     this.tick(cx);
@@ -373,15 +420,13 @@ export default class Git extends View {
     this.image = null;
     this.imageViewport.reset();
     this.setLines([]);
-    const modes = compares(this.fileFor(this.open));
-    this.compare = modes.includes("unstaged") ? "unstaged" : modes[0] ?? "unstaged";
     if (focus && !this.find.open) this.handle.focus();
     this.reloadPreview(cx);
   }
 
   reloadPreview(cx) {
     const selection = this.open;
-    if (!selection) return;
+    if (!selection || this.mode !== "changes") return;
     const repo = this.repoFor(selection.key), file = this.fileFor(selection);
     if (!repo || !file || file.dir) return;
     const token = this.previewToken = {};
@@ -412,13 +457,15 @@ export default class Git extends View {
             lines = [`@@ -0,0 +1,${count} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 1500).map((line) => `+${line}`)];
           }
         } else {
-          const result = await git.diff(repo, selection.path, this.compare);
+          const hasHead = Boolean(this.status.get(selection.key)?.hasHead);
+          const result = await git.diff(repo, selection.path, { hasHead, staged: Boolean(file.staged) });
           if (result.code !== 0) throw new Error(result.stderr);
-          const all = result.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((line) => line.startsWith("@@"));
-          lines = first < 0 ? [all.find(line => line.startsWith("Binary files ")) ?? "No text diff available"] : all.slice(first);
+          lines = !result.stdout.trim() && hasHead && file.staged
+            ? ["No working tree change · Commit will use this file's staged change"]
+            : diffLines(result.stdout);
         }
         if (!current()) return;
-        this.setLines(lines.slice(0, 1500).map((line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line));
+        this.setLines(lines.slice(0, MAX_DIFF_LINES).map(shorten));
         if (this.markdown && markdownPath(selection.path)) await this.loadMarkdown(cx);
       } catch (error) {
         if (current()) this.note = `Cannot preview this diff: ${error.message ?? error}`;
@@ -429,14 +476,14 @@ export default class Git extends View {
 
   setLines(lines) {
     const text = lines.join("\n").replace(/\r\n/g, "\n");
-    if (text === this.diffText) return;
-    this.diffText = text;
+    if (text === this.diffSource) return;
+    this.diffSource = text;
     this.diff.setLines(text ? text.split("\n") : []);
     this.updateFindTarget();
   }
 
   async loadMarkdown(cx) {
-    const selection = this.open;
+    const selection = this.open, token = this.previewToken;
     const repo = this.repoFor(selection?.key), file = this.fileFor(selection);
     if (!repo || !file) return;
     let text = await readTextFile(`${repo.root}/${selection.path}`, { on: repo.on }).catch(() => null);
@@ -444,7 +491,7 @@ export default class Git extends View {
       const result = await git.show(repo, `HEAD:${selection.path}`).catch(() => null);
       if (result?.code === 0) text = result.stdout;
     }
-    if (this.open !== selection || !this.markdown) return;
+    if (this.previewToken !== token || this.open !== selection || !this.markdown || key() !== this.spaceKey) return;
     this.preview = text === null || text.includes("\0")
       ? { error: "Cannot preview this Markdown file" }
       : { text: text.slice(0, 400000), truncated: text.length > 400000 };
@@ -472,39 +519,66 @@ export default class Git extends View {
     else this.find.setTarget(this.diff.rows.length ? this.diff.text : undefined, this.diffTarget);
   }
 
-  toggleFolder(repoKey, path, cx) {
-    const id = `${repoKey}\u0000${path}`;
-    if (!this.folders.delete(id)) this.folders.add(id);
+  folderPaths(repo) {
+    const tree = this.status.get(repo.key)?.tree, paths = [];
+    if (!tree) return paths;
+    const pending = [tree];
+    while (pending.length) {
+      const folder = pending.pop();
+      for (const child of folder.folders.values()) { paths.push(child.path); pending.push(child); }
+    }
+    return paths;
+  }
+
+  allFoldersOpen(repo) {
+    const paths = this.folderPaths(repo), open = this.expandedFolders.get(repo.key);
+    return paths.length > 0 && paths.every(path => open?.has(path));
+  }
+
+  toggleRepoFolders(repo, cx) {
+    const paths = this.folderPaths(repo);
+    if (!paths.length) return;
+    if (this.allFoldersOpen(repo)) this.expandedFolders.delete(repo.key);
+    else this.expandedFolders.set(repo.key, new Set(paths));
     cx.notify();
   }
 
-  setFoldersExpanded(expanded, cx) {
-    const paths = [];
-    if (!expanded) for (const repo of this.repos) {
-      const tree = buildTree(this.status.get(repo.key)?.files ?? []), pending = [tree];
-      while (pending.length) {
-        const folder = pending.pop();
-        for (const child of folder.folders.values()) { paths.push(`${repo.key}\u0000${child.path}`); pending.push(child); }
+  toggleFolder(repoKey, path, cx) {
+    let folders = this.expandedFolders.get(repoKey);
+    if (!folders) this.expandedFolders.set(repoKey, folders = new Set());
+    if (!folders.delete(path)) folders.add(path);
+    cx.notify();
+  }
+
+  setGroupsExpanded(expand, cx) {
+    for (const repo of this.visibleRepos()) {
+      if (expand) this.expandedFolders.delete(repo.key);
+      if (expand && (repo.kind !== "submodule" || !repo.parent || this.filter === repo.key)) {
+        this.expandedRepos.add(repo.key);
+      } else {
+        this.expandedRepos.delete(repo.key);
       }
     }
-    this.folders = new Set(paths);
+    this.tick(cx);
     cx.notify();
   }
 
   setMode(mode, cx) {
     if (this.mode === mode) return;
     this.mode = mode;
+    this.previewToken = this.fileToken = null;
+    this.pasteOpen = false;
     localStorage.setItem("git.mode", mode);
     this.find.hide();
+    this.setLines([]);
     this.updateFindTarget();
     if (mode === "history") {
       if (this.history.file) this.loadHistoryFile(cx);
-      else this.setLines([]);
+      this.loadCommitRefs(cx);
       this.loadHistory(cx);
     } else {
       this.due.clear();
       if (this.open) this.reloadPreview(cx);
-      else this.setLines([]);
     }
     cx.notify();
   }
@@ -525,13 +599,14 @@ export default class Git extends View {
         const current = this.history.selected?.hash;
         const next = commits.find((entry) => entry.hash === current) ?? commits[0] ?? null;
         if (!next) {
-          this.history.selected = null;
-          this.history.files = null;
-          this.history.branches = null;
+          this.commitToken = this.fileToken = this.refsToken = null;
+          Object.assign(this.history, { selected: null, files: null, file: null, branches: null, tags: [] });
+          if (this.mode === "history") this.setLines([]);
         } else if (next.hash !== current) {
           this.selectCommit(next, cx);
         } else {
           this.history.selected = next; // Same commit, fresher body and author data.
+          this.loadCommitRefs(cx);
         }
       } catch (error) {
         if (this.historyToken === token) this.history.error = String(error.message ?? error);
@@ -545,18 +620,25 @@ export default class Git extends View {
   selectCommit(commit, cx) {
     const repo = this.historyRepo(), cacheKey = repo ? `${repo.key}\n${commit.hash}` : "";
     this.history.selected = commit;
+    this.fileToken = this.refsToken = null;
     this.history.file = null;
+    if (this.mode === "history") {
+      this.find.hide();
+      this.setLines([]);
+      this.updateFindTarget();
+    }
     this.history.files = null;
     this.history.branches = null;
     this.history.tags = [];
     this.history.error = null;
-    const cachedFiles = this.fileCache.get(cacheKey), cachedRefs = this.refCache.get(cacheKey);
+    this.history.refError = null;
+    this.loadCommitRefs(cx);
+    const cachedFiles = this.fileCache.get(cacheKey);
     if (cachedFiles) this.history.files = cachedFiles;
-    if (cachedRefs) { this.history.branches = cachedRefs; this.history.tags = cachedRefs.tags; }
-    if (!repo || (cachedFiles && cachedRefs)) { cx.notify(); return; }
+    if (!repo || cachedFiles) { cx.notify(); return; }
     const token = this.commitToken = {};
-    const current = () => this.commitToken === token && this.history.selected === commit && key() === this.spaceKey;
-    if (!cachedFiles) cx.spawn(async cx => {
+    const current = () => this.commitToken === token && this.history.selected?.hash === commit.hash && key() === this.spaceKey;
+    cx.spawn(async cx => {
       await cx.sleep(120); // A burst of clicks only pays for the last commit.
       if (!current()) return;
       try {
@@ -569,7 +651,18 @@ export default class Git extends View {
       }
       cx.notify();
     });
-    if (!cachedRefs) cx.spawn(async cx => {
+    cx.notify();
+  }
+
+  loadCommitRefs(cx) {
+    const repo = this.historyRepo(), history = this.history, commit = history.selected;
+    if (this.mode !== "history" || history.tab !== "details" || !repo || !commit || this.refsToken || history.branches) return;
+    const cacheKey = `${repo.key}\n${commit.hash}`, cached = this.refCache.get(cacheKey);
+    if (cached) { history.branches = cached; history.tags = cached.tags; return; }
+    const token = this.refsToken = {};
+    const current = () => this.refsToken === token && key() === this.spaceKey;
+    history.refError = null;
+    cx.spawn(async cx => {
       await cx.sleep(120);
       if (!current()) return;
       try {
@@ -579,11 +672,11 @@ export default class Git extends View {
         this.history.branches = refs;
         this.history.tags = refs.tags;
       } catch (error) {
-        if (current()) this.history.error = String(error.message ?? error);
+        if (current()) this.history.refError = String(error.message ?? error);
+      } finally {
+        if (current()) { this.refsToken = null; cx.notify(); }
       }
-      cx.notify();
     });
-    cx.notify();
   }
 
   pickCommitFile(path, cx) {
@@ -605,16 +698,14 @@ export default class Git extends View {
     const path = this.history.file, selection = this.history.selected, repo = this.historyRepo();
     if (!path || !selection || !repo) return;
     const token = this.fileToken = {}, commit = selection;
-    const current = () => this.fileToken === token && this.history.selected === commit
+    const current = () => this.fileToken === token && this.mode === "history" && this.history.selected?.hash === commit.hash
       && this.history.file === path && key() === this.spaceKey;
     cx.spawn(async cx => {
       try {
         const result = await git.commitFileDiff(repo, commit, path);
         if (result.code !== 0) throw new Error(result.stderr);
-        const all = result.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((line) => line.startsWith("@@"));
-        const lines = first < 0 ? [all.find((line) => line.startsWith("Binary files ")) ?? "No text diff available"] : all.slice(first);
         if (!current()) return;
-        this.setLines(lines.slice(0, 1500).map((line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line));
+        this.setLines(diffLines(result.stdout).map(shorten));
       } catch (error) {
         if (current()) this.setLines([`Cannot preview this diff: ${error.message ?? error}`]);
       }
@@ -644,7 +735,7 @@ export default class Git extends View {
   }
 
   async mutate(repo, run, cx) {
-    if (this.busy || key() !== this.spaceKey) return;
+    if (this.busy || this.unverified.has(repo.key) || key() !== this.spaceKey) return;
     const visit = this.visit;
     this.busy = true;
     this.note = null;
@@ -677,13 +768,19 @@ export default class Git extends View {
 
   commit(cx) {
     const repo = this.repoFor(this.target), message = this.message.trim();
-    if (!repo || !message || this.busy || key() !== this.spaceKey || !stagedCount(this.status.get(repo.key))) return;
+    if (!repo || !message || this.busy || this.unverified.has(repo.key) || key() !== this.spaceKey || !stagedCount(this.status.get(repo.key))) return;
     const visit = this.visit, spaceId = this.space;
     this.busy = true;
     this.note = null;
     cx.notify();
     cx.spawn(async cx => {
       try {
+        if (git.revisionChanged(this.status.get(repo.key), await git.head(repo).catch(() => null))) {
+          this.note = "Branch or HEAD changed since the panel last checked · it was refreshed, so review and commit again.";
+          this.due.delete(repo.key);
+          if (this.target === repo.key) this.targetCheck = repo.key;
+          return;
+        }
         const result = await git.commit(repo, message);
         if (result.code !== 0) throw new Error((result.stderr || result.stdout || "").trim() || "git commit failed");
         let cleared = false;
@@ -749,65 +846,100 @@ export default class Git extends View {
       .child(label);
   }
 
-  segment(id, label, active, onClick, t) {
-    return div().id(id).h(20).px(6).flex_none().flex().items_center().rounded(4).text_size(11).cursor_pointer()
-      .bg(active ? t.selected : t.raised).text_color(active ? t.foreground : t.muted)
-      .hover((style) => style.bg(t.hover)).on_click((event, cx) => onClick(event, cx)).child(label);
+  repoHeader(repo, indent, t, cx) {
+    const data = this.status.get(repo.key), files = data?.files ?? [];
+    const closed = !this.expandedRepos.has(repo.key), staged = stagedCount(data);
+    const checked = !this.unverified.has(repo.key);
+    const canStage = checked && !closed && !data?.limited && files.some(stageable);
+    return h_flex().id(`git-repo-${repo.key}`).h(30).flex_none().pl(6 + indent).pr(6).gap(6).items_center().rounded(6)
+      .cursor_pointer().tooltip(repo.root).accessibility_label(`${closed ? "Expand" : "Collapse"} ${repo.name}`)
+      .hover(style => style.bg(t.hover)).on_click((_event, cx) => {
+        if (!this.expandedRepos.delete(repo.key)) {
+          this.expandedRepos.add(repo.key);
+          this.due.delete(repo.key);
+        }
+        this.tick(cx);
+        cx.notify();
+      })
+      .on_hover((hovered, cx) => {
+        if (hovered === (this.hoveredRepo === repo.key)) return;
+        this.hoveredRepo = hovered ? repo.key : null;
+        cx.notify();
+      })
+      .child(svg(`mods/files/chevron-${closed ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim))
+      .child(svg(repo.kind === "submodule" ? "mods/workspace-chrome/layers.svg" : "mods/workspace-chrome/git-branch.svg")
+        .size(13).flex_none().text_color(t.muted))
+      .child(div().min_w(0).truncate().font_medium().child(repo.name))
+      .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(data?.branch ?? repo.branch))
+      .child(div().flex_1())
+      .when(!closed && Boolean(data && !data.error), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
+        .child(String(data.total))))
+      .when(canStage,
+        el => el.child(action(`git-stage-all-${repo.key}`, "workspace-chrome/plus", "Stage files in this worktree", false, t,
+          (_event, cx) => {
+            cx.stop_propagation();
+            this.mutate(repo, () => git.stageAll(repo, files.filter(stageable).map(file => file.path)), cx);
+          }, 22)))
+      .when(!closed && this.hoveredRepo === repo.key,
+        el => el.child(action(`git-repo-folders-${repo.key}`,
+          this.allFoldersOpen(repo) ? "files-explorer/collapse-all" : "files-explorer/expand-all",
+          this.allFoldersOpen(repo) ? "Collapse this worktree's folders" : "Expand this worktree's folders", false, t,
+          (_event, cx) => { cx.stop_propagation(); this.toggleRepoFolders(repo, cx); }, 22)))
+      .when(checked && !closed && staged > 0,
+        el => el.child(action(`git-unstage-all-${repo.key}`, "workspace-chrome/minus", "Unstage all changes in this worktree", false, t,
+          (_event, cx) => { cx.stop_propagation(); this.mutate(repo, () => git.unstageAll(repo), cx); }, 22)));
+  }
+
+  repoBody(repo, indent, t, cx) {
+    const rows = [], data = this.status.get(repo.key), files = data?.files ?? [];
+    if (!files.length || data?.limited) {
+      const label = data?.error ?? (data?.limited ? "Showing the first 1,000 changes" : data ? "No uncommitted changes" : "Checking changes…");
+      rows.push(div().flex_none().px(24 + indent).py(4).tooltip(label)
+        .child(readableText(`git-repo-status-${repo.key}`, label, t, 11, data?.error ? t.ansi1 : t.dim)));
+    }
+    const stack = data?.tree ? [{ folder: data.tree, depth: -1 }] : [];
+    while (stack.length) {
+      const { folder, depth } = stack.pop();
+      if (folder.path) {
+        const id = `${repo.key}\u0000${folder.path}`, expanded = this.expandedFolders.get(repo.key)?.has(folder.path);
+        rows.push(h_flex().id(`git-folder-${id}`).h(28).flex_none()
+          .pl(24 + indent + Math.min(depth, 8) * 16).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
+          .hover((style) => style.bg(t.hover)).tooltip(folder.path)
+          .accessibility_label(`${expanded ? "Collapse" : "Expand"} ${folder.path}`)
+          .on_click((_event, cx) => this.toggleFolder(repo.key, folder.path, cx))
+          .child(svg(`mods/files/chevron-${expanded ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim))
+          .child(svg("mods/files/folder.svg").size(14).flex_none().text_color(t.muted))
+          .child(div().flex_1().min_w(0).truncate().child(folder.name)));
+        if (!expanded) continue;
+      }
+      const fileIndent = 43 + indent + Math.min(depth + 1, 8) * 16;
+      for (const entry of folder.files) rows.push(this.changeFileRow(repo, entry, fileIndent, t, cx));
+      for (const child of [...folder.folders.values()].reverse()) stack.push({ folder: child, depth: depth + 1 });
+    }
+    return rows;
+  }
+
+  submoduleRows(repo, t, cx) {
+    const rows = [];
+    for (const sub of this.repos.filter(entry => entry.kind === "submodule" && entry.parent === repo.key)) {
+      rows.push(this.repoHeader(sub, 16, t, cx));
+      if (this.expandedRepos.has(sub.key)) rows.push(...this.repoBody(sub, 16, t, cx));
+    }
+    return rows;
   }
 
   changeRows(t, cx) {
     const rows = [];
-    for (const repo of this.visibleRepos()) {
-      const data = this.status.get(repo.key), files = data?.files ?? [];
-      const closed = !this.expandedRepos.has(repo.key), staged = stagedCount(data);
-      const paths = files.filter(stageable).map(file => file.path);
-      rows.push(h_flex().id(`git-repo-${repo.key}`).h(30).flex_none().pl(6).pr(6).gap(6).items_center().rounded(6)
-        .cursor_pointer().tooltip(repo.root).accessibility_label(`${closed ? "Expand" : "Collapse"} ${repo.name}`)
-        .hover(style => style.bg(t.hover)).on_click((_event, cx) => {
-          if (!this.expandedRepos.delete(repo.key)) {
-            this.expandedRepos.add(repo.key);
-            this.due.delete(repo.key);
-          }
-          this.tick(cx);
-          cx.notify();
-        })
-        .child(svg(`mods/files/chevron-${closed ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim))
-        .child(svg("mods/workspace-chrome/git-branch.svg").size(13).flex_none().text_color(t.muted))
-        .child(div().min_w(0).truncate().font_medium().child(repo.name))
-        .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(data?.branch ?? repo.branch))
-        .child(div().flex_1())
-        .when(!closed && Boolean(data && !data.error), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
-          .child(String(data.total))))
-        .when(!closed && paths.length > 0 && !data?.limited,
-          el => el.child(action(`git-stage-all-${repo.key}`, "workspace-chrome/plus", "Stage files in this worktree", false, t,
-            (_event, cx) => { cx.stop_propagation(); this.mutate(repo, () => git.stageAll(repo, paths), cx); }, 22)))
-        .when(!closed && staged > 0,
-          el => el.child(action(`git-unstage-all-${repo.key}`, "workspace-chrome/minus", "Unstage all changes in this worktree", false, t,
-            (_event, cx) => { cx.stop_propagation(); this.mutate(repo, () => git.unstageAll(repo), cx); }, 22))));
-      if (closed) continue;
-      if (!files.length || data?.limited) {
-        const label = data?.error ?? (data?.limited ? "Showing the first 1,000 changes" : data ? "No uncommitted changes" : "Checking changes…");
-        rows.push(div().flex_none().px(24).py(4).tooltip(label)
-          .child(readableText(`git-repo-status-${repo.key}`, label, t, 11, data?.error ? t.ansi1 : t.dim)));
+    let roots = this.visibleRepos().filter(repo => repo.kind !== "submodule");
+    if (!roots.length) roots = this.visibleRepos(); // Filtered straight to a submodule.
+    for (const repo of roots) {
+      rows.push(this.repoHeader(repo, 0, t, cx));
+      if (repo.kind === "submodule") {
+        if (this.expandedRepos.has(repo.key)) rows.push(...this.repoBody(repo, 0, t, cx));
+        continue;
       }
-      const tree = buildTree(files), stack = [{ folder: tree, depth: -1 }];
-      while (stack.length) {
-        const { folder, depth } = stack.pop();
-        if (folder.path) {
-          const id = `${repo.key}\u0000${folder.path}`, expanded = !this.folders.has(id);
-          rows.push(h_flex().id(`git-folder-${id}`).h(28).flex_none()
-            .pl(8 + Math.min(depth, 8) * 16).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
-            .hover((style) => style.bg(t.hover)).tooltip(folder.path)
-            .accessibility_label(`${expanded ? "Collapse" : "Expand"} ${folder.path}`)
-            .on_click((_event, cx) => this.toggleFolder(repo.key, folder.path, cx))
-            .child(svg(`mods/files/chevron-${expanded ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim))
-            .child(svg("mods/files/folder.svg").size(14).flex_none().text_color(t.muted))
-            .child(div().flex_1().min_w(0).truncate().child(folder.name)));
-          if (!expanded) continue;
-        }
-        const indent = 27 + Math.min(depth + 1, 8) * 16;
-        for (const entry of folder.files) rows.push(this.changeFileRow(repo, entry, indent, t, cx));
-        for (const child of [...folder.folders.values()].reverse()) stack.push({ folder: child, depth: depth + 1 });
+      if (this.expandedRepos.has(repo.key)) {
+        rows.push(...this.repoBody(repo, 0, t, cx), ...this.submoduleRows(repo, t, cx));
       }
     }
     if (!rows.length && !this.repos.length) {
@@ -824,7 +956,7 @@ export default class Git extends View {
         .child(div().flex_none().cursor_pointer().text_color(t.muted).hover((style) => style.bg(t.hover))
           .on_click((_event, cx) => this.forgetMissing(cx)).child("Forget")));
     }
-    const linked = this.repos.filter(repo => repo.linked && !repo.explicit).length;
+    const linked = this.repos.filter(optionalWorktree).length;
     if (linked && !this.filter) rows.unshift(div().id("git-linked-worktrees").h(28).flex_none().px(10).rounded(6)
       .cursor_pointer().text_size(12).text_color(t.muted).hover(style => style.bg(t.hover))
       .on_click((_event, cx) => this.toggleLinked(cx))
@@ -837,7 +969,8 @@ export default class Git extends View {
     const statusColor = file.letter === "A" ? t.ansi2 : file.letter === "D" || file.letter === "U" ? t.ansi1 : t.blocked;
     const selected = this.open?.key === repo.key && this.open?.path === file.path;
     return h_flex().id(`git-file-${repo.key}-${file.path}`).h(28).flex_none().pl(indent).pr(8).gap(6).items_center()
-      .rounded(7).cursor_pointer().tooltip(file.path).when(selected, (row) => row.bg(t.selected))
+      .rounded(7).cursor_pointer().tooltip(file.sub ? `${file.path} (submodule)` : file.path)
+      .when(selected, (row) => row.bg(t.selected))
       .hover((style) => style.bg(t.hover)).on_click((_event, cx) => this.pick(repo.key, file.path, cx))
       .when(canOpenExplorer(target, repo.on), (row) => row.on_mouse_down("right", (_event, cx) => {
         cx.stop_propagation();
@@ -849,24 +982,14 @@ export default class Git extends View {
   }
 
   previewToolbar(t, repo, file, cx) {
-    const modes = compares(file);
     const showingMarkdown = markdownPath(file.path) && this.markdown;
     const findLabel = this.find.open ? "Close find (Esc)" : showingMarkdown ? "Find in preview (Ctrl+F)" : "Find in diff (Ctrl+F)";
     const label = `${repo.name} / ${file.path}`;
     return h_flex().flex_none().h(29).px(8).gap(4).items_center().border_b(1).border_color(t.border)
       .child(div().flex_1().min_w(0).overflow_hidden().tooltip(label)
         .child(readableText("git-changes-path", label, t, 11).truncate()))
-      .when(modes.length > 1, (el) => el
-        .child(this.segment("git-compare-staged", "Staged", this.compare === "staged", (_event, cx) => {
-          this.compare = "staged";
-          this.reloadPreview(cx);
-        }, t))
-        .child(this.segment("git-compare-unstaged", "Working", this.compare === "unstaged", (_event, cx) => {
-          this.compare = "unstaged";
-          this.reloadPreview(cx);
-        }, t)))
-      .when(stageable(file), (el) => el.child(action("git-stage-file", "workspace-chrome/plus", "Stage file", false, t, (_event, cx) => this.stageSelection(cx))))
-      .when(file.staged && !file.conflict, (el) => el.child(action("git-unstage-file", "workspace-chrome/minus", "Unstage file", false, t, (_event, cx) => this.unstageSelection(cx))))
+      .when(!this.unverified.has(repo.key) && stageable(file), (el) => el.child(action("git-stage-file", "workspace-chrome/plus", "Stage file", false, t, (_event, cx) => this.stageSelection(cx))))
+      .when(!this.unverified.has(repo.key) && file.staged && !file.conflict, (el) => el.child(action("git-unstage-file", "workspace-chrome/minus", "Unstage file", false, t, (_event, cx) => this.unstageSelection(cx))))
       .when(markdownPath(file.path), (el) => el
         .child(action("git-show-diff", "workspace-chrome/git-compare", "Diff", !this.markdown, t, (_event, cx) => this.showMarkdown(false, cx)))
         .child(action("git-show-markdown", "workspace-chrome/file-text", "Markdown preview", this.markdown, t, (_event, cx) => this.showMarkdown(true, cx))))
@@ -905,15 +1028,15 @@ export default class Git extends View {
         this.preview?.error ?? (this.preview ? "Empty Markdown file" : "Loading Markdown…"), t, size));
     }
     if (!this.diff.rows.length) return div();
-    const id = `git-diff-${JSON.stringify([selection.key, selection.path, this.compare, this.wrap])}`;
+    const id = `git-diff-${JSON.stringify([selection.key, selection.path, this.wrap])}`;
     return this.diff.render(id, this.find, t, size, this.wrap);
   }
 
   branchRow(group, branch, t) {
-    const name = branch.name;
+    const { name, ref } = branch;
     return h_flex().id(`git-branch-${group}-${name}`).h(22).flex_none().gap(6).items_center()
       .pl(group === "local" ? 20 : 28).pr(8).rounded(5).cursor_pointer().tooltip(`Show the log of ${name}`)
-      .hover((style) => style.bg(t.hover)).on_click((_event, cx) => this.setBranchRef(name, cx))
+      .hover((style) => style.bg(t.hover)).on_click((_event, cx) => this.setBranchRef(ref, cx))
       .child(svg("mods/workspace-chrome/git-branch.svg").size(11).flex_none().text_color(t.muted))
       .child(div().min_w(0).truncate().text_size(11).child(name))
       .when(Boolean(branch.current), (el) => el.child(div().text_size(10).text_color(t.accent).child("HEAD")));
@@ -924,7 +1047,7 @@ export default class Git extends View {
     if (!repo) return div().p(10).child(readableText("git-history-no-repo", "No Git repository", t, 13, t.dim));
     const query = this.historyQuery.trim().toLowerCase();
     const matches = history.commits.filter((commit) => !query
-      || commit.subject.toLowerCase().includes(query) || commit.short.includes(query)
+      || commit.subject.toLowerCase().includes(query) || commit.body.toLowerCase().includes(query) || commit.short.includes(query)
       || commit.hash.includes(query) || (commit.author ?? "").toLowerCase().includes(query));
     const selectedVisible = Boolean(history.selected) && (!query
       || matches.some((commit) => commit.hash === history.selected.hash));
@@ -955,7 +1078,7 @@ export default class Git extends View {
       detailRows.push(div().flex_none().px(12).pt(10)
         .child(readableText("git-commit-branch-heading", "Branches containing this commit", t, 11, t.dim)));
       if (!branches || (!branches.local.length && !branches.remote.length)) detailRows.push(div().px(12).pt(4)
-        .child(readableText("git-commit-branch-status", branches ? "None" : "Checking…", t, 11, t.dim)));
+        .child(readableText("git-commit-branch-status", history.refError ?? (branches ? "None" : "Checking…"), t, 11, history.refError ? t.ansi1 : t.dim)));
       else {
         for (const branch of branches.local) detailRows.push(this.branchRow("local", branch, t));
         for (const group of branches.remote) {
@@ -977,11 +1100,12 @@ export default class Git extends View {
         .child(v_flex().size_full().min_h(0).overflow_hidden()
           .child(div().flex_none().px(8).py(4).text_size(11).text_color(t.muted)
             .child(readableText("git-history-repo",
-              `${repo.name} · ${history.ref ?? "HEAD"}${history.loading ? " · loading…" : ""}`, t, 11)))
-          .child(div().id("git-commit-search").h(28).flex_none().mx(6).mb(4).px(9).flex().items_center().rounded(7)
-            .bg(t.hover).hover((style) => style.bg(t.selected)).cursor_text()
-            .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-            .child(Input.new(this.historySearch).h_full().text_size(12).text_color(t.foreground)))
+              `${repo.name} · ${history.ref?.replace(/^refs\/(heads|remotes)\//, "") ?? "HEAD"}${history.loading ? " · loading…" : ""}`, t, 11)))
+          .child(withInputPaste("git-commit-search-paste", this, this.historySearch,
+            div().id("git-commit-search").h(28).flex_none().mx(6).mb(4).px(9).flex().items_center().rounded(7)
+              .bg(t.hover).hover((style) => style.bg(t.selected)).cursor_text()
+              .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+              .child(Input.new(this.historySearch).h_full().text_size(12).text_color(t.foreground)), t, "top_left"))
           .child(div().flex_1().min_h(0).relative()
             .child(v_flex().id("git-commit-list").absolute().inset_0().overflow_y_scroll().p(6).children(rows)
               .when(!rows.length, (el) => el.child(div().p(8)
@@ -1000,7 +1124,7 @@ export default class Git extends View {
               .child(v_flex().id("git-commit-files").absolute().inset_0().overflow_y_scroll().p(6)
                 .children((files ?? []).map((file) => this.commitFileRow(file, t, cx)))
                 .when(!files?.length, (list) => list.child(div().p(8)
-                  .child(readableText("git-commit-files-status", files ? "No file changes" : "Checking files…", t, 11, t.dim)))))
+                  .child(readableText("git-commit-files-status", files ? "No file changes" : history.error ?? "Checking files…", t, 11, history.error ? t.ansi1 : t.dim)))))
               .child(Scrollbar.vertical("git-commit-files").absolute().inset_0()))
             .when(selectedVisible && !history.file && history.tab === "details", (el) => el
               .child(v_flex().id("git-commit-detail").absolute().inset_0().overflow_y_scroll().children(detailRows))
@@ -1026,6 +1150,7 @@ export default class Git extends View {
       .hover((style) => style.bg(t.hover))
       .on_click((_event, cx) => {
         this.history.tab = tab;
+        this.loadCommitRefs(cx);
         cx.notify();
       })
       .child(label);
@@ -1097,7 +1222,7 @@ export default class Git extends View {
         .child(Input.new(this.filterInput).h_full().text_size(12).text_color(t.foreground)))
       .child(v_flex().id("git-filter-rows").flex_1().min_h(0).max_h(300).overflow_y_scroll().pt(3)
         .child(row("git-filter-all", "All repositories", !this.filter, (_event, cx) => this.setFilter(null, cx)))
-        .when(this.repos.some(repo => repo.linked && !repo.explicit), el => el.child(row("git-filter-linked",
+        .when(this.repos.some(optionalWorktree), el => el.child(row("git-filter-linked",
           this.showLinked ? "Hide linked worktrees" : "Show linked worktrees", false, (_event, cx) => this.toggleLinked(cx))))
         .children(repos.map((repo) => row(`git-filter-${repo.key}`,
           `${repo.name} · ${this.status.get(repo.key)?.branch ?? repo.branch}`, this.filter === repo.key,
@@ -1125,7 +1250,7 @@ export default class Git extends View {
   footer(t, cx) {
     const repo = this.repoFor(this.target), data = repo ? this.status.get(repo.key) : null;
     const staged = stagedCount(data);
-    const enabled = Boolean(this.message.trim() && repo && staged && !this.busy);
+    const enabled = Boolean(this.message.trim() && repo && staged && !this.busy && !this.unverified.has(repo.key));
     const chip = div().id("git-target").h(32).px(8).flex_none().max_w(150).flex().items_center().gap(4)
       .rounded(8).border_1().border_color(t.border).cursor_pointer().hover((style) => style.bg(t.hover))
       .tooltip(repo ? `${repo.root} · ${data?.branch ?? repo.branch} · ${staged} staged` : "Choose a worktree")
@@ -1161,7 +1286,7 @@ export default class Git extends View {
         .child(div().flex_1().min_h(0).relative()
           .child(v_flex().id("git-list").absolute().inset_0().overflow_y_scroll().p(6).children(this.changeRows(t, cx))
             .when(this.truncatedScan, (el) => el.child(div().p(8).child(readableText("git-scan-limit",
-              "Repository scan stopped at its depth or count limit", t, 11, t.dim)))))
+              "Scan stopped after 2,000 folders · add deeper repositories with Add repository…", t, 11, t.dim)))))
           .child(Scrollbar.vertical("git-list").absolute().inset_0())))
       .child(resizable_panel().size_range(64)
         .child(v_flex().size_full().min_h(0).overflow_hidden()
@@ -1198,13 +1323,12 @@ export default class Git extends View {
         .child(this.filterChip(t, cx))
         .child(action("git-refresh", "agent-session-history/refresh",
           this.manualRefresh ? "Refreshing…" : "Refresh repositories", false, t, (_event, cx) => {
-            this.manualRefresh = true;
             this.refresh(cx, true);
             cx.notify();
           }, 24, false, this.manualRefresh))
         .when(this.mode === "changes", (el) => el
-          .child(action("git-expand-all", "files-explorer/expand-all", "Expand all folders", false, t, (_event, cx) => this.setFoldersExpanded(true, cx)))
-          .child(action("git-collapse-all", "files-explorer/collapse-all", "Collapse all folders", false, t, (_event, cx) => this.setFoldersExpanded(false, cx)))))
+          .child(action("git-expand-all", "files-explorer/expand-all", "Expand one level", false, t, (_event, cx) => this.setGroupsExpanded(true, cx)))
+          .child(action("git-collapse-all", "files-explorer/collapse-all", "Collapse all groups", false, t, (_event, cx) => this.setGroupsExpanded(false, cx)))))
       .child(this.mode === "changes" ? this.changesBody(t, cx) : this.historyBody(t, cx))
       .when(Boolean(this.note), (el) => el.child(div().flex_none().px(10).pb(8)
         .child(readableText("git-action-note", this.note, t, 11, t.ansi1))))
