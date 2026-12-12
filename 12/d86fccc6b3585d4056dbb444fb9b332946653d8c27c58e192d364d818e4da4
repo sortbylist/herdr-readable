@@ -1,0 +1,19 @@
+README.md
+  s_2b544426e72c27::t_18ca12f7e45bc1 7,9,13-15,19,23,27,29-33,37,39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "12d86fccc6b3585d4056dbb444fb9b332946653d8c27c58e192d364d818e4da4",
+  "prompts": {},
+  "sessions": {
+    "s_2b544426e72c27": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a26450-b933-77ee-9932-cb8ba548a369",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
