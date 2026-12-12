@@ -180,4 +180,8 @@ if ($null -ne $cleanProfile) {
 }
 
 if (Test-Path -LiteralPath $backupDir) { Write-Host "Previous files backed up in $backupDir" }
+$stateDir = Join-Path $env:LOCALAPPDATA 'herdr-readable'
+$null = New-Item -ItemType Directory -Path $stateDir -Force
+Set-Content -LiteralPath (Join-Path $stateDir 'source.txt') -Value $PSScriptRoot -NoNewline -Encoding utf8NoBOM
+Write-Host "Clone recorded in $(Join-Path $stateDir 'source.txt'), so an update can run Update.ps1 there."
 Write-Host 'Open Herdr and select the herdr-readable layout.'
