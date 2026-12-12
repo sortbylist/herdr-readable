@@ -1,0 +1,25 @@
+mods/changes-readable/repo-discovery.js
+  s_e97cf6980366c2::t_65150293b60204 47-66,68-82,91-92,273
+  s_e97cf6980366c2::t_d2aed856e0f562 10-11,317-337
+  s_e97cf6980366c2::t_5d016a76de7898 4-8,111-112,120-121,138,149-179,181-195,197-199,204-206,224,233-234,264,267-272,282,285-286
+  s_e97cf6980366c2::t_ecf9fc39a59499 3,34,36-46,83-87,90,110,114,122,128-130,142-148,196,200,202-203,223,226-227,237,239,244,247,251-254,263,265-266,275-281,283-284,287,289-310,338-339
+mods/changes-readable/repo-discovery.test.cjs
+  s_e97cf6980366c2::t_74a8d36e4f40e4 59-92
+  s_e97cf6980366c2::t_78787a3611a8c5 1-58,93-97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ebcf4d9dcc3b52cc86e35bc30bea64bae7e6530eeefb31f9d7ee62519aa6bded",
+  "prompts": {},
+  "sessions": {
+    "s_e97cf6980366c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a259b6-821b-70bf-a778-f32f988e31b7",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
