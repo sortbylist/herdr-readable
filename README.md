@@ -10,7 +10,7 @@
 
 > Read `~/.config/herdr-app/AGENTS.md`, then add this layout: https://github.com/sortbylist/herdr-readable.git
 
-Windows 上由仓库里的脚本完成安装：装好布局和配套 mod，备份同名的旧文件，保留其他布局和这个布局已有的偏好。更新同样用这句话，本地改动会保留；需要“重启后恢复终端”时加 `-EnableRecovery`。已在 Herdr App 0.1.21 和 Core 0.1.23 验证，需要 Git，本机会话列表还需要 Node.js。
+Windows 上由仓库里的脚本完成安装：装好布局和配套 mod，备份同名的旧文件，保留其他布局和这个布局已有的偏好。更新同样用这句话，本地改动会保留；本地改动和上游撞车时，脚本只安装上游最新提交，把你的改动留在 `git stash` 里并提示。需要“重启后恢复终端”时加 `-EnableRecovery`。已在 Herdr App 0.1.21 和 Core 0.1.23 验证，需要 Git，本机会话列表还需要 Node.js。
 
 macOS 用同一句话，只导入布局和 mod；PowerShell 脚本、更新和重启恢复只支持 Windows。
 
