@@ -1,0 +1,21 @@
+README.md
+  s_2b544426e72c27::t_e0b84c059c994c 3,9,13,15-17,19,21,25,29,33,37,41,43-46,50,52,54,58,60
+RECIPE.md
+  s_2b544426e72c27::t_01119fa1088dd2 38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d02197f04316990f6029380a864368adaf7094744533de44307f67dad62b299e",
+  "prompts": {},
+  "sessions": {
+    "s_2b544426e72c27": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a26450-b933-77ee-9932-cb8ba548a369",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
