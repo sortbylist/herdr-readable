@@ -1,0 +1,25 @@
+Install.ps1
+  s_2b544426e72c27::t_694e51fb9711a7 47-60,62,64-71,74-76
+README.md
+  s_2b544426e72c27::t_b1715699509e1b 21
+RECIPE.md
+  s_2b544426e72c27::t_00e5a37504db0e 16
+Update.ps1
+  s_2b544426e72c27::t_8307633099629e 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e13d3ed66308701303e6069152a1190d53c3eca8f19bdd46cbf4c1ed0d41ed05",
+  "prompts": {},
+  "sessions": {
+    "s_2b544426e72c27": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a26450-b933-77ee-9932-cb8ba548a369",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
