@@ -27,28 +27,15 @@ function Save-Original($path, $relative) {
     Copy-Item -LiteralPath $path -Destination $backupPath -Recurse
 }
 
+function Copy-ModFiles($from, $to) {
+    $null = New-Item -ItemType Directory -Path $to -Force
+    Get-ChildItem -LiteralPath $from -Force | Where-Object Name -ne 'node_modules' |
+        Copy-Item -Destination $to -Recurse -Force
+}
+
 function Write-Config($path, $value) {
     $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
     $value | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
-}
-
-function Remove-LegacySessionStart($path, $agent) {
-    $config = Read-Config $path
-    if ($config['hooks'] -isnot [System.Collections.IDictionary]) { return }
-    $changed = $false
-    $sessionStart = @(foreach ($existing in ($config['hooks']['SessionStart'] ?? @())) {
-        $remaining = @($existing['hooks'] | Where-Object {
-            $_.command -notmatch ('(?i)herdr-session-recovery[\\/]+register\.ps1"?\s+-Agent\s+' + $agent + '\s*$')
-        })
-        if ($remaining.Count -eq $existing['hooks'].Count) { $existing; continue }
-        $changed = $true
-        if ($remaining.Count) { $existing['hooks'] = $remaining; $existing }
-    })
-    if (!$changed) { return }
-    if ($sessionStart.Count) { $config['hooks']['SessionStart'] = $sessionStart }
-    else { $null = $config['hooks'].Remove('SessionStart') }
-    if (!$config['hooks'].Count) { $null = $config.Remove('hooks') }
-    return $config
 }
 
 $appSettings = Read-Config $settingsPath
@@ -117,13 +104,26 @@ $recoveryScripts = Get-ChildItem -LiteralPath (Join-Path $recoverySource 'script
 $piAgentDir = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR } else { Join-Path $env:USERPROFILE '.pi\agent' }
 $piExtensions = Join-Path $piAgentDir 'extensions'
 $piRecovery = Join-Path $piExtensions 'herdr-recovery.ts'
+$historyMod = 'agent-session-history'
+$historySource = Join-Path $PSScriptRoot "mods\$historyMod"
+$historyTarget = Join-Path $appDir "mods\$historyMod"
+$installDeps = $false
 if (Get-Command claude -CommandType Application,ExternalScript -ErrorAction SilentlyContinue) {
-    $npm = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue
-    if ($npm) {
-        Push-Location -LiteralPath (Join-Path $PSScriptRoot 'mods\agent-session-history')
+    $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $reuseDeps = $false
+    if ($node -and (Test-Path -LiteralPath (Join-Path $historyTarget 'node_modules'))) {
+        & $node.Source (Join-Path $historySource 'check-deps.cjs') $historyTarget
+        $reuseDeps = $LASTEXITCODE -eq 0
+    }
+    $npm = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($reuseDeps) {
+        Write-Host 'Reusing installed Claude session history dependencies.'
+    } elseif ($npm) {
+        Push-Location -LiteralPath $historySource
         try {
-            & $npm.Source ci --omit=optional --ignore-scripts --no-audit --no-fund
+            & $npm.Source ci --prefer-offline --omit=optional --ignore-scripts --no-audit --no-fund
             if ($LASTEXITCODE -ne 0) { throw "Claude Agent SDK installation failed (npm exit $LASTEXITCODE)." }
+            $installDeps = $true
         } finally {
             Pop-Location
         }
@@ -134,18 +134,13 @@ if (Get-Command claude -CommandType Application,ExternalScript -ErrorAction Sile
 Save-Original $settingsPath 'app\settings.json'
 Save-Original (Join-Path $appDir "layouts\$layoutName") "app\layouts\$layoutName"
 foreach ($mod in $mods) {
-    Save-Original (Join-Path $appDir "mods\$($mod.Name)") "app\mods\$($mod.Name)"
+    $target = Join-Path $appDir "mods\$($mod.Name)"
+    if (Test-Path -LiteralPath $target) { Copy-ModFiles $target (Join-Path $backupDir "app\mods\$($mod.Name)") }
 }
 foreach ($script in $recoveryScripts) {
     Save-Original (Join-Path $recoveryDir $script.Name) "recovery\$($script.Name)"
 }
 if (Test-Path -LiteralPath (Split-Path -Parent $piExtensions)) { Save-Original $piRecovery 'pi\extensions\herdr-recovery.ts' }
-foreach ($update in $updates) { Save-Original $update.Path $update.Backup }
-if ($recoveryEnabled) {
-    Save-Original $coreConfigPath 'core\config.toml'
-    foreach ($legacy in $legacyRecoveryFiles) { Save-Original (Join-Path $recoveryDir $legacy) "recovery\$legacy" }
-}
-if ($null -ne $cleanProfile) { Save-Original $profilePath 'powershell\profile.ps1' }
 
 $null = New-Item -ItemType Directory -Path (Join-Path $appDir 'layouts'), (Join-Path $appDir 'mods'), $recoveryDir -Force
 $originalTabsStore = Join-Path $appDir 'data\sheet-tabs\store.json'
@@ -155,7 +150,23 @@ if ((Test-Path -LiteralPath $originalTabsStore -PathType Leaf) -and -not (Test-P
     Copy-Item -LiteralPath $originalTabsStore -Destination $readableTabsStore
 }
 foreach ($mod in $mods) {
-    Copy-Item -LiteralPath $mod.FullName -Destination (Join-Path $appDir 'mods') -Recurse -Force
+    $target = Join-Path $appDir "mods\$($mod.Name)"
+    if ($mod.Name -eq $historyMod -and $installDeps) {
+        $modules = Join-Path $target 'node_modules'
+        $savedModules = Join-Path $backupDir "app\mods\$historyMod\node_modules"
+        if (Test-Path -LiteralPath $modules) {
+            Copy-Item -LiteralPath $modules -Destination $savedModules -Recurse -Force
+            Remove-Item -LiteralPath $modules -Recurse -Force
+        }
+        $null = New-Item -ItemType Directory -Path $target -Force
+        try { Copy-Item -LiteralPath (Join-Path $historySource 'node_modules') -Destination $target -Recurse -Force }
+        catch {
+            if (Test-Path -LiteralPath $modules) { Remove-Item -LiteralPath $modules -Recurse -Force }
+            if (Test-Path -LiteralPath $savedModules) { Copy-Item -LiteralPath $savedModules -Destination $modules -Recurse -Force }
+            throw
+        }
+    }
+    Copy-ModFiles $mod.FullName $target
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "layouts\$layoutName") -Destination (Join-Path $appDir 'layouts') -Force
 foreach ($script in $recoveryScripts) {
