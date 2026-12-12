@@ -1,5 +1,4 @@
 #requires -Version 7.0
-param([switch]$EnableRecovery)
 
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'This installer requires Windows. See RECIPE.md for the Herdr layout files.' }
@@ -10,8 +9,6 @@ $recoverySource = Join-Path $PSScriptRoot 'recovery'
 $settingsPath = Join-Path $appDir 'settings.json'
 $coreConfigRoot = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { $env:APPDATA }
 $coreConfigPath = Join-Path $coreConfigRoot 'herdr-core\config.toml'
-$profilePath = $PROFILE.CurrentUserAllHosts
-$codexDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
 
 function Read-Config($path) {
     if (-not [IO.File]::Exists($path)) { return @{} }
@@ -47,54 +44,36 @@ if (-not $appSettings['layouts'].Contains('herdr-readable')) {
     $appSettings['layouts']['herdr-readable'] = $portableSettings['layouts']['herdr-readable']
 }
 
-$updates = @()
-$cleanProfile = $null
-$legacyRecoveryFiles = @('claude-recovery.json', 'register.ps1', 'console.ps1', 'restore-profile.ps1', 'track-codex.ps1')
-$recoveryEnabled = $EnableRecovery -or (
-    [IO.File]::Exists((Join-Path $recoveryDir 'shell-init.ps1')) -and [IO.File]::Exists($coreConfigPath) -and
-    (Get-Content -Raw -LiteralPath $coreConfigPath) -match 'herdr-session-recovery[\\/]+shell-init\.ps1')
-if ($recoveryEnabled) {
-    $programsPath = Join-Path $appDir 'programs.json'
+# Older versions pointed Herdr Core's shell and restore_screen at the recovery scripts.
+if ([IO.File]::Exists($coreConfigPath)) {
+    $coreText = Get-Content -Raw -LiteralPath $coreConfigPath
+    $wiredShell = '(?m)^[ \t]*(?:shell|"shell"|''shell'')[ \t]*=.*herdr-session-recovery[\\/]+shell-init\.ps1.*(?:\r?\n|$)'
+    if ($coreText -match $wiredShell) {
+        Save-Original $coreConfigPath 'core\config.toml'
+        $cleaned = $coreText -replace $wiredShell, ''
+        $cleaned = $cleaned -replace '(?m)^[ \t]*restore_screen[ \t]*=[ \t]*true[ \t]*(?:(?:#.*)?\r?\n|$)'
+        Set-Content -LiteralPath $coreConfigPath -Value $cleaned -NoNewline -Encoding utf8NoBOM
+        Write-Host "Took the recovery shell out of $coreConfigPath; new terminals use Herdr's own shell again."
+    }
+}
+$programsPath = Join-Path $appDir 'programs.json'
+if ([IO.File]::Exists($programsPath)) {
     $programsConfig = Read-Config $programsPath
-    if ($null -eq $programsConfig['programs']) { $programsConfig['programs'] = @{} }
+    $entries = $programsConfig['programs']
     $launcher = Join-Path $recoveryDir 'launch-agent.ps1'
-    foreach ($agent in @('codex', 'claude')) {
-        $hookPath = if ($agent -eq 'codex') { Join-Path $codexDir 'hooks.json' } else { Join-Path $env:USERPROFILE '.claude\settings.json' }
-        $cleanHooks = Remove-LegacySessionStart $hookPath $agent
-        if ($null -ne $cleanHooks) {
-            $updates += @{ Path = $hookPath; Backup = "$agent\$(Split-Path -Leaf $hookPath)"; Config = $cleanHooks }
-        }
-        $program = $programsConfig['programs'][$agent] ?? @{}
-        if ($agent -eq 'codex') {
-            if ($program['run'] -contains $launcher) { $null = $program.Remove('run') }
-        } elseif ((Get-Command $agent -CommandType Application,ExternalScript -ErrorAction SilentlyContinue) -and
-            (!$program['run'] -or $program['run'] -contains $launcher)) {
-            $program['run'] = @('pwsh.exe', '-NoLogo', '-NoProfile', '-File', $launcher, $agent)
-            $programsConfig['programs'][$agent] = $program
+    $unwired = $false
+    if ($entries -is [System.Collections.IDictionary]) {
+        foreach ($agent in @('codex', 'claude')) {
+            $program = $entries[$agent]
+            if ($program -is [System.Collections.IDictionary] -and $program['run'] -contains $launcher) {
+                $null = $program.Remove('run')
+                $unwired = $true
+            }
         }
     }
-    $updates += @{ Path = $programsPath; Backup = 'app\programs.json'; Config = $programsConfig }
-    $profileText = if ([IO.File]::Exists($profilePath)) { Get-Content -Raw -LiteralPath $profilePath } else { '' }
-    $legacyProfile = (Get-Content -Raw -LiteralPath (Join-Path $recoverySource 'profile-fragment.txt')).Trim() -split '\r?\n'
-    $profilePattern = '(?m)^[ \t]*' + (($legacyProfile | ForEach-Object { [regex]::Escape($_) }) -join '\r?\n') + '(?:\r?\n|$)'
-    if ($profileText -match $profilePattern) { $cleanProfile = $profileText -replace $profilePattern, '' }
-    elseif ($profileText -match 'herdr-session-recovery[\\/]+restore-profile\.ps1') {
-        Write-Host "The Herdr block in $profilePath was customized and needs manual cleanup."
-    }
-    $coreText = if ([IO.File]::Exists($coreConfigPath)) { Get-Content -Raw -LiteralPath $coreConfigPath } else { '' }
-    $firstTable = [regex]::Match($coreText, '(?m)^[ \t]*\[')
-    $top = if ($firstTable.Success) { $coreText.Substring(0, $firstTable.Index) } else { $coreText }
-    $tail = if ($firstTable.Success) { $coreText.Substring($firstTable.Index) } else { '' }
-    $restorePattern = '(?m)^([ \t]*restore_screen[ \t]*=[ \t]*)(?:true|false)(?=[ \t]*(?:#|$|\r))'
-    $top = if ($top -match $restorePattern) { $top -replace $restorePattern, '${1}true' } else { "restore_screen = true`r`n" + $top }
-    $init = Join-Path $recoveryDir 'shell-init.ps1'
-    $shell = @('pwsh.exe', '-NoLogo', '-NoExit', '-Command', (". '" + $init.Replace("'", "''") + "'"))
-    $shellLine = 'shell = ' + (ConvertTo-Json -InputObject $shell -Compress)
-    $shellPattern = '(?m)^[ \t]*(?:shell|"shell"|''shell'')[ \t]*=.*$'
-    if ($top -match $shellPattern) {
-        if (!$top.Contains($shellLine)) { throw "Recovery needs the default shell entry in $coreConfigPath. An existing custom shell was found." }
-    } else {
-        $top = "$shellLine`r`n" + $top
+    if ($unwired) {
+        Save-Original $programsPath 'app\programs.json'
+        Write-Config $programsPath $programsConfig
     }
 }
 
@@ -177,18 +156,6 @@ if (Test-Path -LiteralPath (Split-Path -Parent $piExtensions)) {
     Copy-Item -LiteralPath (Join-Path $recoverySource 'scripts\herdr-recovery.ts') -Destination $piRecovery -Force
 }
 Write-Config $settingsPath $appSettings
-foreach ($update in $updates) { Write-Config $update.Path $update.Config }
-if ($recoveryEnabled) {
-    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $coreConfigPath) -Force
-    Set-Content -LiteralPath $coreConfigPath -Value ($top + $tail) -NoNewline -Encoding utf8NoBOM
-    foreach ($legacy in $legacyRecoveryFiles) {
-        $path = Join-Path $recoveryDir $legacy
-        if ([IO.File]::Exists($path)) { Remove-Item -LiteralPath $path }
-    }
-}
-if ($null -ne $cleanProfile) {
-    Set-Content -LiteralPath $profilePath -Value $cleanProfile -NoNewline -Encoding utf8NoBOM
-}
 
 if (Test-Path -LiteralPath $backupDir) { Write-Host "Previous files backed up in $backupDir" }
 $stateDir = Join-Path $env:LOCALAPPDATA 'herdr-readable'

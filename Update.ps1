@@ -1,5 +1,4 @@
 #requires -Version 7.0
-param([switch]$EnableRecovery)
 
 $ErrorActionPreference = 'Stop'
 $null = git -C $PSScriptRoot rev-parse --is-inside-work-tree 2>$null
@@ -18,4 +17,4 @@ $upstream = $upstream.Trim()
 $null = git -C $PSScriptRoot reset --hard $upstream 2>&1
 $null = git -C $PSScriptRoot clean -fdq 2>&1
 
-& (Join-Path $PSScriptRoot 'Install.ps1') -EnableRecovery:$EnableRecovery
+& (Join-Path $PSScriptRoot 'Install.ps1')

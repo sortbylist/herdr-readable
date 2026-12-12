@@ -18,7 +18,7 @@ cd "$env:LOCALAPPDATA\herdr-readable\repo"
 .\Install.ps1
 ```
 
-安装脚本把布局和 `mods/` 复制到 `~/.config/herdr-app`，同名的旧文件先备份到 `%LOCALAPPDATA%\herdr-customization-backups`，其他布局和这个布局已有的偏好保留；克隆路径记在 `%LOCALAPPDATA%\herdr-readable\source.txt`，下次更新靠它找到克隆。装完在 Herdr 里选 `herdr-readable` 布局。想要重启后恢复终端，加 `-EnableRecovery`。
+安装脚本把布局和 `mods/` 复制到 `~/.config/herdr-app`，同名的旧文件先备份到 `%LOCALAPPDATA%\herdr-customization-backups`，其他布局和这个布局已有的偏好保留；克隆路径记在 `%LOCALAPPDATA%\herdr-readable\source.txt`，下次更新靠它找到克隆。装完在 Herdr 里选 `herdr-readable` 布局。
 
 Windows 更新：进入同一个克隆运行 `.\Update.ps1`。
 
