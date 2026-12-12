@@ -10,7 +10,7 @@
 
 > Read `~/.config/herdr-app/AGENTS.md`, then add this layout: https://github.com/sortbylist/herdr-readable.git
 
-Windows 首次安装（PowerShell 7）。克隆放在哪都行，建议固定一个位置，例如 `%LOCALAPPDATA%\herdr-readable\repo`：
+Windows 首次安装（PowerShell 7）。仓库放在 `%LOCALAPPDATA%\herdr-readable\repo`：
 
 ```powershell
 git clone https://github.com/sortbylist/herdr-readable.git "$env:LOCALAPPDATA\herdr-readable\repo"
