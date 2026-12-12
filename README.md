@@ -10,7 +10,26 @@
 
 > Read `~/.config/herdr-app/AGENTS.md`, then add this layout: https://github.com/sortbylist/herdr-readable.git
 
-Windows 上由仓库里的脚本完成安装：装好布局和配套 mod，备份同名的旧文件，保留其他布局和这个布局已有的偏好。更新同样用这句话，本地改动会保留；本地改动和上游撞车时，脚本只安装上游最新提交，把你的改动留在 `git stash` 里并提示。需要“重启后恢复终端”时加 `-EnableRecovery`。已在 Herdr App 0.1.21 和 Core 0.1.23 验证，需要 Git，本机会话列表还需要 Node.js。
+Windows 首次安装（PowerShell 7）。克隆放在哪都行，建议固定一个位置，例如 `%LOCALAPPDATA%\herdr-readable\repo`：
+
+```powershell
+git clone https://github.com/sortbylist/herdr-readable.git "$env:LOCALAPPDATA\herdr-readable\repo"
+cd "$env:LOCALAPPDATA\herdr-readable\repo"
+.\Install.ps1
+```
+
+安装脚本把布局和 `mods/` 复制到 `~/.config/herdr-app`，同名的旧文件先备份到 `%LOCALAPPDATA%\herdr-customization-backups`，其他布局和这个布局已有的偏好保留；克隆路径记在 `%LOCALAPPDATA%\herdr-readable\source.txt`，下次更新靠它找到克隆。装完在 Herdr 里选 `herdr-readable` 布局。想要重启后恢复终端，加 `-EnableRecovery`。
+
+Windows 更新：进入同一个克隆运行 `.\Update.ps1`。
+
+```powershell
+cd "$env:LOCALAPPDATA\herdr-readable\repo"
+.\Update.ps1
+```
+
+它先从远端取最新提交，把克隆重置到远端，再用它重新安装。以远端为准：克隆里未提交的改动和本地提交都会被丢弃，更新不会因为冲突停下——这个克隆只用来安装，不要在里面开发。找不到克隆（例如当初只用 Herdr 的 `add this layout` 导入，本机没有工程目录）就重新克隆一份再跑 `.\Install.ps1`，结果一样。
+
+已在 Herdr App 0.1.21 和 Core 0.1.23 验证，需要 Git；本机会话列表还需要 Node.js。
 
 macOS 用同一句话，只导入布局和 mod；PowerShell 脚本、更新和重启恢复只支持 Windows。
 
