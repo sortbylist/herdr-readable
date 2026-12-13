@@ -67,6 +67,26 @@ registerHooks({
       assert.equal((await git.diff(repo, "a[1].txt", { hasHead: true, staged: true })).stdout, "");
       run("reset", "-q", "--hard");
 
+      run("config", "diff.renames", "false");
+      run("mv", "--", "a[1].txt", "renamed[1].txt");
+      run("mv", "--", "a1.txt", "renamed1.txt");
+      fs.appendFileSync(join(root, "renamed[1].txt"), "rename-edit\n");
+      commit("Rename two files");
+      const [renameCommit] = await git.log(repo, null, 1);
+      const renamed = await git.commitFiles(repo, renameCommit);
+      assert.deepEqual(renamed, [
+        { path: "renamed1.txt", letter: "R", previous: "a1.txt" },
+        { path: "renamed[1].txt", letter: "R", previous: "a[1].txt" },
+      ]);
+      const unchanged = await git.commitFileDiff(repo, renameCommit, "renamed1.txt", "a1.txt");
+      assert.match(unchanged.stdout, /^rename to renamed1\.txt$/m);
+      assert.doesNotMatch(unchanged.stdout, /^@@/m);
+      const edited = await git.commitFileDiff(repo, renameCommit, "renamed[1].txt", "a[1].txt");
+      assert.match(edited.stdout, /^rename from a\[1\]\.txt$/m);
+      assert.match(edited.stdout, /^rename to renamed\[1\]\.txt$/m);
+      assert.match(edited.stdout, /^\+rename-edit$/m);
+      assert.doesNotMatch(edited.stdout, /^rename to renamed1\.txt$/m);
+
       // Without a first commit there is no HEAD to compare against.
       const blankRoot = fs.mkdirSync(join(base, `${format}-blank`), { recursive: true });
       const blank = { root: blankRoot };

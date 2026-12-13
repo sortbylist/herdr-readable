@@ -162,27 +162,32 @@ export async function log(repo, ref, limit = 60) {
 }
 
 // diff-tree --root uses the empty tree in the repository’s object format.
-function commitComparison(commit) {
+function compareCommit(repo, commit, options, paths = []) {
   const parent = commit.parents?.[0];
-  return parent
-    ? ["diff", parent, commit.hash]
-    : ["diff-tree", "--root", "-r", "--no-commit-id", commit.hash];
+  const command = parent ? ["diff"] : ["diff-tree", "--root", "-r", "--no-commit-id"];
+  const revisions = parent ? [parent, commit.hash] : [commit.hash];
+  return git(repo, ["--literal-pathspecs", ...command, "--no-relative", "--find-renames",
+    "--no-color", "--no-ext-diff", "--no-textconv", ...options, ...revisions, "--", ...paths]);
 }
 
 export async function commitFiles(repo, commit) {
-  const result = await git(repo, [...commitComparison(commit), "--name-status", "-z", "--no-renames"]);
+  const result = await compareCommit(repo, commit, ["--name-status", "-z"]);
   if (result.code !== 0) throw new Error(result.stderr || "git diff failed");
   const fields = result.stdout.split("\0"), files = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    if (!fields[i + 1]) continue;
-    files.push({ path: fields[i + 1], letter: fields[i][0] ?? "M" });
+  for (let index = 0; fields[index];) {
+    const letter = fields[index++][0];
+    const paired = letter === "R" || letter === "C";
+    const previous = paired ? fields[index++] : null;
+    const path = fields[index++];
+    if (!path || (paired && !previous)) throw new Error("Incomplete Git file list");
+    files.push({ path, letter, previous });
   }
   return files;
 }
 
-export async function commitFileDiff(repo, commit, path) {
-  return git(repo, ["--literal-pathspecs", ...commitComparison(commit), "-p", "--no-color",
-    "--no-ext-diff", "--no-textconv", "--no-renames", "--", path]);
+export async function commitFileDiff(repo, commit, path, previous) {
+  return compareCommit(repo, commit, ["--patch", "--line-prefix=", "--output-indicator-new=+",
+    "--output-indicator-old=-", "--output-indicator-context= "], previous ? [previous, path] : [path]);
 }
 
 export async function branchesContaining(repo, hash) {

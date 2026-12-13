@@ -21,13 +21,16 @@ const optionalWorktree = repo => repo?.kind === "linked" && !repo.explicit;
 const stageable = file => file.unstaged && !file.dir && !file.conflict;
 const POLL_MS = 60000, WATCH_LIMIT = 8, STATUS_CONCURRENCY = 2, MAX_DIFF_LINES = 1500;
 const shorten = (line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line;
+const commitFileLabel = file => file.previous ? `${file.previous} → ${file.path}` : file.path;
 
 // Keep only the first lines of a diff: exec returns up to 8 MiB and the view shows 1,500.
-function diffLines(stdout) {
-  const all = stdout.replace(/\n$/, "").split("\n", MAX_DIFF_LINES + 64), first = all.findIndex((line) => line.startsWith("@@"));
-  return first < 0
-    ? [all.find((line) => line.startsWith("Binary files ")) ?? "No text diff available"]
-    : all.slice(first, first + MAX_DIFF_LINES);
+function diffLines(stdout, showRename = false) {
+  const all = stdout.replace(/\r?\n$/, "").split(/\r?\n/, MAX_DIFF_LINES + 64);
+  const first = all.findIndex(line => line.startsWith("@@"));
+  if (first >= 0) return all.slice(first, first + MAX_DIFF_LINES);
+  const summary = all.filter(line => line.startsWith("Binary files ")
+    || (showRename && /^(?:similarity index |rename (?:from|to) )/.test(line)));
+  return summary.length ? summary : ["No text diff available"];
 }
 
 function findNode(node, id) {
@@ -81,6 +84,8 @@ export default class Git extends View {
     this.diff = new DiffView(cx);
     this.diffSource = "";
     this.diffTarget = { select: (range) => this.diff.reveal(range) };
+    this.historyDiff = new DiffView(cx);
+    this.historyDiffTarget = { select: (range) => this.historyDiff.reveal(range) };
     this.find = new ContentFind(this.handle, cx);
     this.imageViewport = new ImageViewport();
     this.wrap = localStorage.getItem("diff.wrap") !== "false";
@@ -165,6 +170,7 @@ export default class Git extends View {
     this.autoOpened = null;
     this.markdown = false;
     this.history = { commits: [], selected: null, files: null, file: null, tab: "files", branches: null, tags: [], ref: null, loading: false, error: null, at: 0, loadedRef: null };
+    this.historyDiff.setLines([]);
     this.setLines([]);
     this.find.hide();
     this.updateFindTarget();
@@ -390,14 +396,10 @@ export default class Git extends View {
   }
 
   clearHistorySelection() {
-    this.historyToken = this.commitToken = this.fileToken = this.refsToken = null;
-    Object.assign(this.history, { ref: null, selected: null, files: null, file: null, tab: "files", branches: null, tags: [],
+    this.historyToken = this.commitToken = this.refsToken = null;
+    Object.assign(this.history, { ref: null, selected: null, files: null, tab: "files", branches: null, tags: [],
       commits: [], loading: false, error: null, refError: null, at: 0, loadedRef: null });
-    if (this.mode === "history") {
-      this.find.hide();
-      this.setLines([]);
-      this.updateFindTarget();
-    }
+    this.closeHistoryFile();
   }
 
   toggleLinked(cx) {
@@ -478,7 +480,7 @@ export default class Git extends View {
     if (text === this.diffSource) return;
     this.diffSource = text;
     this.diff.setLines(text ? text.split("\n") : []);
-    this.updateFindTarget();
+    if (this.mode === "changes") this.updateFindTarget();
   }
 
   async loadMarkdown(cx) {
@@ -511,7 +513,8 @@ export default class Git extends View {
 
   updateFindTarget() {
     if (this.mode === "history") {
-      this.find.setTarget(this.history.file && this.diff.rows.length ? this.diff.text : undefined, this.diffTarget);
+      this.find.setTarget(this.history.file && this.historyDiff.rows.length ? this.historyDiff.text : undefined,
+        this.historyDiffTarget);
       return;
     }
     if (this.markdown && markdownPath(this.open?.path)) this.find.setTarget(this.preview?.text);
@@ -566,17 +569,16 @@ export default class Git extends View {
   setMode(mode, cx) {
     if (this.mode === mode) return;
     this.mode = mode;
-    this.previewToken = this.fileToken = null;
+    this.previewToken = null;
     this.pasteOpen = false;
     localStorage.setItem("git.mode", mode);
     this.find.hide();
-    this.setLines([]);
     this.updateFindTarget();
     if (mode === "history") {
-      if (this.history.file) this.loadHistoryFile(cx);
       this.loadCommitRefs(cx);
       this.loadHistory(cx);
     } else {
+      this.setLines([]);
       this.due.clear();
       if (this.open) this.reloadPreview(cx);
     }
@@ -599,9 +601,9 @@ export default class Git extends View {
         const current = this.history.selected?.hash;
         const next = commits.find((entry) => entry.hash === current) ?? commits[0] ?? null;
         if (!next) {
-          this.commitToken = this.fileToken = this.refsToken = null;
-          Object.assign(this.history, { selected: null, files: null, file: null, branches: null, tags: [] });
-          if (this.mode === "history") this.setLines([]);
+          this.commitToken = this.refsToken = null;
+          Object.assign(this.history, { selected: null, files: null, branches: null, tags: [] });
+          this.closeHistoryFile();
         } else if (next.hash !== current) {
           this.selectCommit(next, cx);
         } else {
@@ -620,13 +622,8 @@ export default class Git extends View {
   selectCommit(commit, cx) {
     const repo = this.historyRepo(), cacheKey = repo ? `${repo.key}\n${commit.hash}` : "";
     this.history.selected = commit;
-    this.fileToken = this.refsToken = null;
-    this.history.file = null;
-    if (this.mode === "history") {
-      this.find.hide();
-      this.setLines([]);
-      this.updateFindTarget();
-    }
+    this.refsToken = null;
+    this.closeHistoryFile();
     this.history.files = null;
     this.history.branches = null;
     this.history.tags = [];
@@ -679,38 +676,37 @@ export default class Git extends View {
     });
   }
 
-  pickCommitFile(path, cx) {
-    if (this.history.file === path) {
-      this.history.file = null;
-      this.setLines([]);
+  closeHistoryFile() {
+    this.fileToken = null;
+    this.history.file = null;
+    this.historyDiff.setLines([]);
+    if (this.mode === "history") {
+      this.find.hide();
       this.updateFindTarget();
-      cx.notify();
-      return;
     }
-    this.history.file = path;
-    this.setLines([]);
-    this.updateFindTarget();
-    this.loadHistoryFile(cx);
-    cx.notify();
   }
 
-  loadHistoryFile(cx) {
-    const path = this.history.file, selection = this.history.selected, repo = this.historyRepo();
-    if (!path || !selection || !repo) return;
-    const token = this.fileToken = {}, commit = selection;
-    const current = () => this.fileToken === token && this.mode === "history" && this.history.selected?.hash === commit.hash
-      && this.history.file === path && key() === this.spaceKey;
+  pickCommitFile(file, cx) {
+    const commit = this.history.selected, repo = this.historyRepo();
+    if (!commit || !repo) return;
+    this.closeHistoryFile();
+    this.history.file = file;
+    const token = this.fileToken = {};
     cx.spawn(async cx => {
+      let lines;
       try {
-        const result = await git.commitFileDiff(repo, commit, path);
+        const result = await git.commitFileDiff(repo, commit, file.path, file.previous);
         if (result.code !== 0) throw new Error(result.stderr);
-        if (!current()) return;
-        this.setLines(diffLines(result.stdout).map(shorten));
+        lines = diffLines(result.stdout, Boolean(file.previous));
       } catch (error) {
-        if (current()) this.setLines([`Cannot preview this diff: ${error.message ?? error}`]);
+        lines = [`Cannot preview this diff: ${error.message ?? error}`];
       }
+      if (this.fileToken !== token || key() !== this.spaceKey) return;
+      this.historyDiff.setLines(lines.map(shorten));
+      if (this.mode === "history") this.updateFindTarget();
       cx.notify();
     });
+    cx.notify();
   }
 
   setBranchRef(name, cx) {
@@ -1129,8 +1125,8 @@ export default class Git extends View {
               .child(v_flex().id("git-commit-detail").absolute().inset_0().overflow_y_scroll().children(detailRows))
               .child(Scrollbar.vertical("git-commit-detail").absolute().inset_0()))
             .when(selectedVisible && Boolean(history.file), (el) => el
-              .child(this.diff.rows.length
-                ? this.diff.render(`git-commit-diff-${JSON.stringify([history.selected?.hash, history.file, this.wrap])}`,
+              .child(this.historyDiff.rows.length
+                ? this.historyDiff.render(`git-commit-diff-${JSON.stringify([repo.key, history.selected.hash, history.file.path, this.wrap])}`,
                   this.find, t, size, this.wrap)
                 : div().p(12).child(readableText("git-commit-diff-loading", "Loading diff…", t, size)))))));
   }
@@ -1156,31 +1152,34 @@ export default class Git extends View {
   }
 
   commitFileRow(file, t, cx) {
+    const label = commitFileLabel(file);
     const color = file.letter === "A" ? t.ansi2 : file.letter === "D" || file.letter === "U" ? t.ansi1 : t.blocked;
     return h_flex().id(`git-commit-file-${file.path}`).h(24).flex_none().pl(20).pr(8).gap(6).items_center().rounded(5)
-      .cursor_pointer().tooltip(file.path).hover((style) => style.bg(t.hover))
-      .on_click((_event, cx) => this.pickCommitFile(file.path, cx))
+      .cursor_pointer().tooltip(label).hover((style) => style.bg(t.hover))
+      .on_click((_event, cx) => this.pickCommitFile(file, cx))
       .child(div().w(12).flex_none().text_size(11).text_color(color).child(file.letter))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).child(file.path));
+      .child(div().flex_1().min_w(0).truncate().text_size(11).child(label));
   }
 
   commitFileToolbar(t, cx) {
+    const label = commitFileLabel(this.history.file);
     return h_flex().flex_none().h(29).px(8).gap(4).items_center().border_b(1).border_color(t.border)
       .child(div().id("git-commit-file-back").flex_none().px(4).rounded(4).cursor_pointer().text_color(t.muted)
         .hover((style) => style.bg(t.hover)).accessibility_label("Back to the commit").tooltip("Back to the commit")
         .on_click((_event, cx) => {
-          this.history.file = null; this.setLines([]); this.updateFindTarget(); cx.notify();
+          this.closeHistoryFile();
+          cx.notify();
         })
         .child("←"))
-      .child(div().flex_1().min_w(0).overflow_hidden().tooltip(this.history.file)
-        .child(readableText("git-history-path", this.history.file, t, 11).truncate()))
+      .child(div().flex_1().min_w(0).overflow_hidden().tooltip(label)
+        .child(readableText("git-history-path", label, t, 11).truncate()))
       .child(action("git-commit-find", "workspace-chrome/search",
         this.find.open ? "Close find (Esc)" : "Find in diff (Ctrl+F)", this.find.open, t,
         (_event, cx) => this.find.toggle(cx)))
       .child(action("git-commit-wrap", "changes-readable/word-wrap",
         this.wrap ? "Turn off word wrap" : "Turn on word wrap", this.wrap, t, (_event, cx) => {
           this.wrap = !this.wrap;
-          this.diff.selectedRows.clear();
+          this.historyDiff.selectedRows.clear();
           localStorage.setItem("diff.wrap", String(this.wrap));
           cx.notify();
         }));
