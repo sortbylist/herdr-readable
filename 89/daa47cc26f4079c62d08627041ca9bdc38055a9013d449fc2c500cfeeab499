@@ -1,0 +1,24 @@
+mods/files-explorer/markdown-images.js
+  s_f9738193afcdb6::t_55638875f4e098 1-2
+  s_f9738193afcdb6::t_d8de7ddb5c627d 3-6,17-21,24-32,38,40-50
+  s_f9738193afcdb6::t_c058d25e8c6033 7-8,10,22,33,35-36,39
+  s_f9738193afcdb6::t_4a25246e4da2a5 9,11-16,23,34,37
+mods/files-explorer/markdown-images.test.cjs
+  s_f9738193afcdb6::t_53e25fe3a42fa2 1-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "89daa47cc26f4079c62d08627041ca9bdc38055a9013d449fc2c500cfeeab499",
+  "prompts": {},
+  "sessions": {
+    "s_f9738193afcdb6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "65a391c7-c65e-4cce-9cfd-15184de3fc52",
+        "model": "rainbowcn/deepseek-v4-1-flash-261017"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
