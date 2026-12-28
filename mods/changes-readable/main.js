@@ -170,7 +170,6 @@ export default class Git extends View {
     this.imageViewport.reset();
     this.missingRoots = [];
     this.truncatedScan = false;
-    this.autoOpened = null;
     this.markdown = false;
     this.history = { commits: [], selected: null, files: null, file: null, tab: "files", branches: null, tags: [], ref: null, loading: false, error: null, at: 0, loadedRef: null };
     this.historyDiff.setLines([]);
@@ -325,9 +324,6 @@ export default class Git extends View {
           const file = this.fileFor(this.open);
           if (!file) this.closePreview(cx);
           else this.reloadPreview(cx);
-        } else if (this.mode === "changes" && this.expandedRepos.has(repo.key) && !this.open && !this.autoOpened && this.visibleRepos().length === 1 && this.visibleRepos()[0].key === repo.key) {
-          const first = data.files.find(file => !file.dir && !file.path.includes("/"));
-          if (first) { this.autoOpened = true; this.pick(repo.key, first.path, cx, false); }
         }
       } catch (error) {
         if (current()) this.status.set(repo.key, { error: String(error.message ?? error), files: [] });
@@ -605,14 +601,14 @@ export default class Git extends View {
         const commits = await git.log(repo, ref);
         if (this.historyToken !== token) return;
         this.history.commits = commits;
+        // Nothing is picked on load: the list is the whole panel until a commit is clicked, and a
+        // refresh keeps the pick (or drops it when that commit left the history).
         const current = this.history.selected?.hash;
-        const next = commits.find((entry) => entry.hash === current) ?? commits[0] ?? null;
+        const next = current ? commits.find((entry) => entry.hash === current) ?? null : null;
         if (!next) {
           this.commitToken = this.refsToken = null;
           Object.assign(this.history, { selected: null, files: null, branches: null, tags: [] });
           this.closeHistoryFile();
-        } else if (next.hash !== current) {
-          this.selectCommit(next, cx);
         } else {
           this.history.selected = next; // Same commit, fresher body and author data.
           this.loadCommitRefs(cx);
@@ -1002,7 +998,8 @@ export default class Git extends View {
           this.diff.selectedRows.clear();
           localStorage.setItem("diff.wrap", String(this.wrap));
           cx.notify();
-        })));
+        })))
+      .child(action("git-close-preview", "workspace-chrome/x", "Close preview", false, t, (_event, cx) => this.closePreview(cx)));
   }
 
   previewBody(t, size) {
@@ -1030,7 +1027,7 @@ export default class Git extends View {
       return div().p(12).child(readableText("git-markdown-status",
         this.preview?.error ?? (this.preview ? "Empty Markdown file" : "Loading Markdown…"), t, size));
     }
-    if (!this.diff.rows.length) return div();
+    if (!this.diff.rows.length) return div().p(12).child(readableText("git-diff-loading", "Loading diff…", t, size));
     const id = `git-diff-${JSON.stringify([selection.key, selection.path, this.wrap])}`;
     return this.diff.render(id, this.find, t, size, this.wrap);
   }
@@ -1098,31 +1095,34 @@ export default class Git extends View {
       }
     }
     const size = settings().font_size;
+    const list = div().flex_1().min_h(0).relative()
+      .child(v_flex().id("git-commit-list").absolute().inset_0().overflow_y_scroll().p(6).children(rows)
+        .when(!rows.length, (el) => el.child(div().p(8)
+          .child(readableText("git-history-empty",
+            history.error ?? (history.loading ? "Loading commits…" : query ? "No commits match" : "No commits"), t, 13, t.dim)))))
+      .child(Scrollbar.vertical("git-commit-list").absolute().inset_0());
+    const heading = [
+      div().flex_none().px(8).py(4).text_size(11).text_color(t.muted)
+        .child(readableText("git-history-repo",
+          `${repo.name} · ${history.ref?.replace(/^refs\/(heads|remotes)\//, "") ?? "HEAD"}${history.loading ? " · loading…" : ""}`, t, 11)),
+      withInputPaste("git-commit-search-paste", this, this.historySearch,
+        div().id("git-commit-search").h(28).flex_none().mx(6).mb(4).px(9).flex().items_center().rounded(7)
+          .bg(t.hover).hover((style) => style.bg(t.selected)).cursor_text()
+          .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+          .child(Input.new(this.historySearch).h_full().text_size(12).text_color(t.foreground)), t, "top_left"),
+    ];
+    // Nothing picked: the list is the whole panel, and closing a commit drops the split with it.
+    if (!selectedVisible) return v_flex().flex_1().min_h(0).w_full().overflow_hidden()
+      .children(heading).child(list);
     return v_resizable("git-history-split").flex_1().min_h(0).w_full()
       .child(resizable_panel().size(200).size_range(44)
-        .child(v_flex().size_full().min_h(0).overflow_hidden()
-          .child(div().flex_none().px(8).py(4).text_size(11).text_color(t.muted)
-            .child(readableText("git-history-repo",
-              `${repo.name} · ${history.ref?.replace(/^refs\/(heads|remotes)\//, "") ?? "HEAD"}${history.loading ? " · loading…" : ""}`, t, 11)))
-          .child(withInputPaste("git-commit-search-paste", this, this.historySearch,
-            div().id("git-commit-search").h(28).flex_none().mx(6).mb(4).px(9).flex().items_center().rounded(7)
-              .bg(t.hover).hover((style) => style.bg(t.selected)).cursor_text()
-              .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-              .child(Input.new(this.historySearch).h_full().text_size(12).text_color(t.foreground)), t, "top_left"))
-          .child(div().flex_1().min_h(0).relative()
-            .child(v_flex().id("git-commit-list").absolute().inset_0().overflow_y_scroll().p(6).children(rows)
-              .when(!rows.length, (el) => el.child(div().p(8)
-                .child(readableText("git-history-empty",
-                  history.error ?? (history.loading ? "Loading commits…" : query ? "No commits match" : "No commits"), t, 13, t.dim)))))
-            .child(Scrollbar.vertical("git-commit-list").absolute().inset_0()))))
+        .child(v_flex().size_full().min_h(0).overflow_hidden().children(heading).child(list)))
       .child(resizable_panel().size_range(64)
         .child(v_flex().size_full().min_h(0).overflow_hidden()
-          .when(selectedVisible && Boolean(history.file), (el) => el.child(this.commitFileToolbar(t, cx)))
-          .when(selectedVisible && Boolean(history.file) && this.find.open, (el) => el.child(this.find.render("git-find-bar", t)))
-          .when(selectedVisible && !history.file, (el) => el.child(this.commitTabs(t, cx)))
+          .when(Boolean(history.file), (el) => el.child(this.commitFileToolbar(t, cx)))
+          .when(Boolean(history.file) && this.find.open, (el) => el.child(this.find.render("git-find-bar", t)))
+          .when(!history.file, (el) => el.child(this.commitTabs(t, cx)))
           .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
-            .when(!selectedVisible, (el) => el.child(div().p(10)
-              .child(readableText("git-history-hint", "Select a commit to view its changes", t, 12, t.dim))))
             .when(selectedVisible && !history.file && history.tab === "files", (el) => el
               .child(v_flex().id("git-commit-files").absolute().inset_0().overflow_y_scroll().p(6)
                 .children((files ?? []).map((file) => this.commitFileRow(file, t, cx)))
@@ -1143,7 +1143,19 @@ export default class Git extends View {
     const files = this.history.files;
     return h_flex().flex_none().h(28).px(6).gap(4).items_center().border_b(1).border_color(t.border)
       .child(this.commitTab("git-commit-tab-files", files ? `Files (${files.length})` : "Files", "files", t, cx))
-      .child(this.commitTab("git-commit-tab-details", "Details", "details", t, cx));
+      .child(this.commitTab("git-commit-tab-details", "Details", "details", t, cx))
+      .child(div().flex_1())
+      .child(action("git-history-close", "workspace-chrome/x", "Close commit", false, t,
+        (_event, cx) => this.closeCommitSelection(cx)));
+  }
+
+  // Close the commit's lower panel: the list takes the whole view again.
+  closeCommitSelection(cx) {
+    this.commitToken = this.refsToken = null;
+    Object.assign(this.history, { selected: null, files: null, branches: null, tags: [] });
+    this.closeHistoryFile();
+    this.find.hide();
+    cx.notify();
   }
 
   commitTab(id, label, tab, t, cx) {
@@ -1190,7 +1202,9 @@ export default class Git extends View {
           this.historyDiff.selectedRows.clear();
           localStorage.setItem("diff.wrap", String(this.wrap));
           cx.notify();
-        }));
+        }))
+      .child(action("git-history-close", "workspace-chrome/x", "Close commit", false, t,
+        (_event, cx) => this.closeCommitSelection(cx)));
   }
 
   filterChip(t, cx) {
@@ -1287,21 +1301,22 @@ export default class Git extends View {
   changesBody(t, cx) {
     const size = settings().font_size;
     const repo = this.repoFor(this.open?.key), file = this.fileFor(this.open);
+    // Nothing selected: the list is the whole panel. Closing a preview leaves the split gone, not
+    // an empty bottom half waiting for a click.
+    const list = div().flex_1().min_h(0).relative()
+      .child(v_flex().id("git-list").absolute().inset_0().overflow_y_scroll().p(6).children(this.changeRows(t, cx))
+        .when(this.truncatedScan, (el) => el.child(div().p(8).child(readableText("git-scan-limit",
+          "Scan stopped after 2,000 folders · add deeper repositories with Add repository…", t, 11, t.dim)))))
+      .child(Scrollbar.vertical("git-list").absolute().inset_0());
+    if (!this.open || !file) return list;
     return v_resizable("git-preview-split").flex_1().min_h(0).w_full()
-      .child(resizable_panel().size(200).size_range(44)
-        .child(div().flex_1().min_h(0).relative()
-          .child(v_flex().id("git-list").absolute().inset_0().overflow_y_scroll().p(6).children(this.changeRows(t, cx))
-            .when(this.truncatedScan, (el) => el.child(div().p(8).child(readableText("git-scan-limit",
-              "Scan stopped after 2,000 folders · add deeper repositories with Add repository…", t, 11, t.dim)))))
-          .child(Scrollbar.vertical("git-list").absolute().inset_0())))
+      .child(resizable_panel().size(200).size_range(44).child(list))
       .child(resizable_panel().size_range(64)
         .child(v_flex().size_full().min_h(0).overflow_hidden()
-          .when(Boolean(this.open && file), (el) => el.child(this.previewToolbar(t, repo, file, cx)))
+          .child(this.previewToolbar(t, repo, file, cx))
           .when(this.find.open, (el) => el.child(this.find.render("git-find-bar", t)))
           .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
-            .child(this.previewBody(t, size))
-            .when(!this.open, (el) => el.child(div().absolute().top(6).left(0).right(0).px(12)
-              .child(readableText("git-changes-hint", "Select a file to view its changes", t, 11, t.dim)))))));
+            .child(this.previewBody(t, size)))));
   }
 
   render(cx) {
