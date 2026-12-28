@@ -1,0 +1,19 @@
+.gitignore
+  s_f2a91e641c62c2::t_06e877ad7d492a 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d418bf4d8a581a3515690e22f8b7cb13c6b55d423922ce1b71377f1c5596ad8a",
+  "prompts": {},
+  "sessions": {
+    "s_f2a91e641c62c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2bb57-c0a9-71fa-ac6f-20b769f3dae6",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
