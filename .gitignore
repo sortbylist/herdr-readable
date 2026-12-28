@@ -17,3 +17,4 @@ installed.json
 seen.json
 gpui-kit.d.ts
 herdr.d.ts
+mods/*/jsconfig.json
