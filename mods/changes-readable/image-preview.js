@@ -44,19 +44,25 @@ function format(bytes) {
 export async function loadImage(path, on, previous) {
   const result = await readImage(path, on);
   if (result.code !== 0 || !result.stdout.trim()) throw new Error("Cannot read this image");
-  const bytes = Buffer.from(result.stdout.replace(/\s/g, ""), "base64");
+  const base64 = result.stdout.replace(/\s/g, "");
+  const bytes = Buffer.from(base64, "base64");
   if (bytes.length > MAX_BYTES) throw new Error("Image exceeds the 5 MiB preview limit");
   const extension = format(bytes);
   if (!extension) throw new Error("Unrecognized image format");
 
-  const hash = createHash("sha256").update(bytes).digest("hex");
+  // Named by content as well as time: the same picture keeps one file, so a second viewer (the
+  // panel after the popup, or another copy) reuses the decoded asset instead of decoding a new one.
+  // The hash goes over the base64 text: this runtime's sha256 reads a typed array as empty, and
+  // Buffer.toString returns "" whatever the encoding.
+  const hash = createHash("sha256").update(base64).digest("hex");
   const home = appHome(), directory = `${home}/${CACHE}`;
   if (previous?.hash === hash && await exists(`${home}/${previous.source}`)) return previous;
-  const now = Date.now();
-  const name = `${now}-${Math.random().toString(36).slice(2)}.${extension}`;
+  const cached = await readdir(directory).catch(() => []);
+  const known = cached.find(entry => entry.endsWith(`-${hash}.${extension}`));
+  if (known) return { hash, source: `${CACHE}/${known}` };
+  const now = Date.now(), name = `${now}-${hash}.${extension}`;
   await mkdir(directory, { recursive: true });
   await writeFile(`${directory}/${name}`, bytes);
-  const cached = await readdir(directory).catch(() => []);
   const old = cached.filter(entry => entry !== name && /^\d+-[a-z0-9]+\.(png|jpg|webp|gif|bmp)$/.test(entry)).sort().reverse();
   await Promise.allSettled(old.filter((entry, index) => index >= 63 || now - Number(entry.split("-")[0]) > 86400000)
     .map(entry => unlink(`${directory}/${entry}`)));
