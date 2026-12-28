@@ -69,6 +69,11 @@ export async function loadImage(path, on, previous) {
   return { hash, source: `${CACHE}/${name}` };
 }
 
+// A markdown copy's loaded images, taken across to a popup: the popup already has every picture
+// decoded, so opening (or moving a file to the panel) costs no reads. Only the finished ones.
+export const imageCache = cache => Object.fromEntries([...cache]
+  .filter(([, image]) => image?.source).map(([path, { source }]) => [path, source]));
+
 const LEVELS = [25, 33, 50, 67, 80, 100, 125, 150, 200, 250, 300, 400, 600, 800];
 const FIT = LEVELS.indexOf(100);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -125,8 +130,11 @@ export class ImageViewport {
     this.zoom(this.level + steps, cx, x, y);
   }
 
-  render(source, t) {
+  render(source, t, onOpen) {
     const zoom = LEVELS[this.level];
+    const picture = image(source).id("image-preview").absolute()
+      .left(`${50 - zoom / 2 + this.x * 100}%`).top(`${50 - zoom / 2 + this.y * 100}%`)
+      .w(`${zoom}%`).h(`${zoom}%`);
     return v_flex().size_full().min_h(0)
       .child(h_flex().flex_none().h(29).px(8).gap(2).items_center().justify_end().border_b(1).border_color(t.border)
         .child(zoomButton("image-zoom-out", "Zoom out", "−", 26, this.level === 0, t, (_e, cx) => this.zoom(this.level - 1, cx)))
@@ -152,8 +160,7 @@ export class ImageViewport {
             cx.notify();
           })
           .on_window_mouse_up("left", (_event, cx) => { this.drag = null; cx.notify(); }))
-        .child(image(source).id("image-preview").absolute()
-          .left(`${50 - zoom / 2 + this.x * 100}%`).top(`${50 - zoom / 2 + this.y * 100}%`)
-          .w(`${zoom}%`).h(`${zoom}%`)));
+        .child(this.drag || !onOpen ? picture : picture.cursor_pointer()
+          .accessibility_label("Open the full image").on_click(() => onOpen(source))));
   }
 }

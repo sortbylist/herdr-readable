@@ -1,10 +1,10 @@
 // A lazy file browser for the active Space's starting folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState } from "gpui-base";
-import { spaces, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, exec, readTextFile, watchFolder, theme, settings, window, props, layoutOptions, openOverlay, closeOverlay, run, shared, setShared } from "herdr";
 import { ContentFind } from "./content-find.js";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
-import { imagePath, ImageViewport, loadImage } from "./image-preview.js";
+import { imageCache, imagePath, ImageViewport, loadImage } from "./image-preview.js";
 import { loadImages, markdownBody } from "./markdown-body.js";
 import { dirname, segments } from "./markdown-images.js";
 import { MAX_DEPTH, RESULT_ROWS, pathHit, pathTree, searchPaths } from "./path-search.js";
@@ -63,12 +63,43 @@ const markdownPath = path => /\.(?:md|markdown|mdown|mkd)$/i.test(path);
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000, DIRECTORY_BATCH = 6, POLL_FOLDERS = 24, MAX_TEXT = 400000;
 const searchContext = "ReadablePathSearch", searchAction = "herdr_readable_path_search", closeSearch = "herdr_readable_path_search_close";
+// Files open in a popup centered on the Herdr window unless the layout option is off.
+// A click reads layoutOptions() itself, so it uses the current value whatever the panel last rendered with.
+// A popup reads the same space the panel does; shared "herdr-readable.files-preview" says which file to show.
+const previewShared = "herdr-readable.files-preview";
+
+// The large preview: one full-window overlay of kind "window" that draws its own veil and a
+// panel inside it. The veil swallows presses outside the panel (closing it), so nothing under it
+// sees them and no menu can open above it; a press on the title bar moves the panel and the
+// bottom-right grip resizes it, both as plain view state, so the box follows the pointer.
+const POPUP_WINDOW = "herdr-readable.files-preview-panel";
+const POPUP_SIZE_KEY = "files.popup-size";
+// The panel's offset from centered, in layout px (0, 0 is the middle).
+const POPUP_AT_KEY = "files.popup-at";
+const POPUP_WIDTH = 0.8, POPUP_HEIGHT = 0.86, POPUP_MIN_W = 520, POPUP_MIN_H = 360;
+const popupZoom = () => Number(settings()?.zoom) || 1;
+// A popup's markdown images take most of its height (minus the 34 px header and the body's
+// padding), so a README reads like a page; the side panel keeps markdownBody's default cap.
+const popupImageHeight = height => height
+  ? Math.max(280, Math.round((height - 34 - 40) * 0.6)) : 280;
+// Stored in layout px, the unit openOverlay and element styles both take. shared() is the only
+// store every popup copy sees: localStorage is keyed by a copy's props, and each popup gets fresh
+// props (its overlay id), so a size written there is never read back by the next popup.
+const storedPopupSize = () => {
+  const size = shared(POPUP_SIZE_KEY);
+  return size?.w >= POPUP_MIN_W && size?.h >= POPUP_MIN_H ? size : null;
+};
+const storedPopupAt = () => {
+  const at = shared(POPUP_AT_KEY);
+  return Number.isFinite(at?.x) && Number.isFinite(at?.y) ? at : null;
+};
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 
 function headerAction(id, icon, label, t, onClick, active = false, spin = false) {
   return div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
     .accessibility_label(label).tooltip(label)
     .text_color(active ? t.foreground : t.muted).when(active, el => el.bg(t.selected))
-    .hover(style => style.bg(t.hover)).on_click(onClick)
+    .hover(style => style.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(onClick)
     .child(svg(`mods/${icon}.svg`).size(15).when(spin, el => el.spin(900)));
 }
 
@@ -99,11 +130,34 @@ async function directory(path, on) {
 
 export default class Files extends View {
   init(_props, cx) {
-    this.saved = new Map();
+    this.overlay = props()?.overlay ?? null;
+    this.popup = props()?.popup ?? null;
     this.imageViewport = new ImageViewport();
     this.markdownImages = new Map();
     this.handle = cx.focus_handle();
     this.find = new ContentFind(this.handle, cx);
+    this.wrap = localStorage.getItem("files.wrap") === "true";
+    this.code = this.markdown = this.image = null;
+    this.preview = false;
+    if (this.popup) {
+      this.root = this.popup.root;
+      this.on = this.popup.on ?? null;
+      this.file = this.popup.path;
+      this.selected = this.file;
+      // The panel's size and offset (layout px) and the overlay's measured box (layout px).
+      this.popupSize = storedPopupSize();
+      this.popupAt = storedPopupAt() ?? { x: 0, y: 0 };
+      this.viewport = null;
+      this.drag = null;
+      this.context = { key: "popup", cwd: this.root, on: this.on };
+      // The pictures the opener already had decoded, and one asked to open on top of the file.
+      this.imageLayer = this.popup.image ?? null;
+      this.show(this.file, cx, this.popup.images);
+      this.handle.focus();
+      return;
+    }
+    this.saved = new Map();
+    this.previewRequest = shared(previewShared)?.id ?? null;
     this.pathInput = InputState.new({ placeholder: "Search files and folders" });
     this.pathInput.on("change", (_event, cx) => this.queuePathSearch(cx));
     this.pathInput.on("submit", (_event, cx) => {
@@ -119,11 +173,77 @@ export default class Files extends View {
       ]));
       globalThis[bindings] = true;
     }
-    this.wrap = localStorage.getItem("files.wrap") === "true";
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.truncated = new Set(); this.marks = {};
     this.selected = null;
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
+  }
+
+  // A click on a file opens the large popup centered on the Herdr window, unless the layout turns it off.
+  openPreview(path, cx, asPopup = layoutOptions().popup_views !== false) {
+    this.selected = path;
+    if (!asPopup) {
+      this.show(path, cx);
+      return;
+    }
+    openOverlay({ mod: "files-explorer", kind: "window", frame: "none", key: POPUP_WINDOW,
+      width: 1, height: 1, props: { popup: { path, root: this.root, on: this.on, images: imageCache(this.markdownImages) } } });
+  }
+
+  // A markdown image: the same popup, the picture over the file it came from. From the side panel
+  // the popup is opened with the image on top; inside the popup the layer is just raised.
+  showImageLayer(source, title, cx) {
+    if (this.popup) {
+      this.imageLayer = { source, title };
+      this.imageViewport.reset();
+      cx?.notify();
+      return;
+    }
+    openOverlay({ mod: "files-explorer", kind: "window", frame: "none", key: POPUP_WINDOW, width: 1, height: 1,
+      props: { popup: { path: this.file, root: this.root, on: this.on,
+        images: imageCache(this.markdownImages), image: { source, title } } } });
+  }
+
+  // The bottom-right grip: a press starts a resize; the overlay's mouse move and release finish it.
+  resizeGrip(t) {
+    return div().id("files-popup-resize").absolute().bottom_0().right_0().size(16).cursor_nwse_resize()
+      .on_mouse_down("left", (event, cx) => {
+        cx.stop_propagation();
+        const box = this.popupMetrics();
+        if (!box) return;
+        this.drag = { move: false, px: event.position.x, py: event.position.y, w: box.w, h: box.h };
+      })
+      // Two faint stripes: the usual resize corner.
+      .child(div().absolute().bottom(3).right(3).w(9).h(1).bg(t.dim))
+      .child(div().absolute().bottom(7).right(3).w(5).h(1).bg(t.dim));
+  }
+
+  // The popup's ↗: the same file, shown inline in the side panel.
+  // The popup's ↘: the same file, shown inline in the side panel. The panel's copy does not render
+  // while the panel is hidden, so it could not see the request; show the panel from here.
+  openInPanel() {
+    setShared(previewShared, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      path: this.file, root: this.root, on: this.on, images: imageCache(this.markdownImages) });
+    run("layout.select", { stack: "panel-body", child: "files" });
+    run("layout.show", { id: "panel" });
+    closeOverlay(this.overlay);
+  }
+
+  // A popup asked to move a file back into the panel. render() may not focus or blur inputs,
+  // so the hand-off runs as a task; until one can serve it, the request is left unconsumed.
+  acceptPreview(cx) {
+    const request = shared(previewShared);
+    if (!request || request.id === this.previewRequest) return;
+    if (request.root !== this.root || (request.on ?? null) !== (this.on ?? null)) return;
+    this.previewRequest = request.id;
+    cx.timer.after(0, cx => {
+      // The panel may have switched spaces between the click and this task.
+      if (request.root !== this.root || (request.on ?? null) !== (this.on ?? null)) return;
+      run("layout.select", { stack: "panel-body", child: "files" });
+      run("layout.show", { id: "panel" });
+      this.show(request.path, cx, request.images);
+      this.handle.focus();
+    });
   }
 
   refreshIfDue(cx) {
@@ -159,7 +279,7 @@ export default class Files extends View {
   }
 
   current(context) {
-    return this.context === context && key() === context.key;
+    return this.context === context && (this.popup ? true : key() === context.key);
   }
 
   async loadFolder(path, context, expansion) {
@@ -401,11 +521,12 @@ export default class Files extends View {
   }
 
   // Keep the search: going back from this preview returns to the results, not the tree.
+  // A path result opens the same popup a tree row does, so both sides of the panel agree.
   openPath(path, cx) {
     if (!this.pathSearch || !this.current(this.context)) return;
     this.pathInput.blur();
     this.selected = path;
-    this.show(path, cx);
+    this.openPreview(path, cx);
     this.handle.focus();
   }
 
@@ -478,13 +599,15 @@ export default class Files extends View {
       .when(Boolean(message), el => el.child(div().p(8).text_size(11).text_color(t.dim).child(message)));
   }
 
-  show(path, cx) {
+  // `images` carries pictures another copy already decoded (popup → panel), so they are not read again.
+  show(path, cx, images = null) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null; this.image = null;
     if (!path || imagePath(path)) this.find.hide();
     this.find.setTarget(undefined);
     this.markdown = null;
     this.preview = false;
     this.imageViewport.reset();
+    this.markdownImages = new Map(Object.entries(images ?? {}).map(([at, source]) => [at, { source }]));
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
     const request = this.fileRequest = {};
@@ -535,14 +658,18 @@ export default class Files extends View {
   }
 
   fileBody(t) {
+    const prefix = this.popup ? "files-popup-markdown" : "files-markdown";
     if (this.preview && this.markdown) {
       const { text, truncated, parts } = this.markdown;
       if (!text) return div().p(12).text_color(t.dim).child("Empty Markdown file");
       return v_flex().flex_1().min_h(0).w_full().p(12)
         .child(div().flex_1().min_h(0).w_full().overflow_y_scrollbar()
           .child(markdownBody(parts, t, {
-            id: `files-markdown-${JSON.stringify([this.on, this.root, this.file])}`,
+            id: `${prefix}-${JSON.stringify([this.on, this.root, this.file])}`,
             find: this.find,
+            // A picture opens the same popup with the picture on top: one window, not a second one.
+            onImage: (source, title, cx) => this.showImageLayer(source, title, cx),
+            imageHeight: popupImageHeight(this.popupMetrics()?.h),
           })))
         .when(truncated, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child("Markdown preview truncated")));
     }
@@ -550,7 +677,10 @@ export default class Files extends View {
       const font = settings();
       return Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0);
     }
-    if (this.image) return div().flex_1().min_h(0).child(this.imageViewport.render(this.image.source, t));
+    if (this.image?.source) return div().flex_1().min_h(0)
+      // In the popup the image is already large; in the panel a click opens the popup on it.
+      .child(this.imageViewport.render(this.image.source, t,
+        this.popup ? null : () => this.openPreview(this.file, null, true)));
     return div().p(12).text_color(t.dim).child(this.fileError || "Loading file…");
   }
 
@@ -583,7 +713,7 @@ export default class Files extends View {
       out.push(this.fileRow(path, entry, depth, t, (_e, cx) => {
         this.selected = path;
         if (entry.dir) this.toggle(path, cx);
-        else this.show(path, cx);
+        else this.openPreview(path, cx);
         this.handle.focus();
       }));
       if (entry.dir && this.folders.has(path)) this.rows(path, depth + 1, out, t);
@@ -591,12 +721,149 @@ export default class Files extends View {
     return out;
   }
 
+  // `prefix` keeps a popup's controls apart from the panel's: both copies can be on screen at once
+  // and element state is keyed by id within the window.
+  headerActions(t, cx, prefix = "files") {
+    const findLabel = this.find.open ? "Close find (Esc)" : this.preview ? "Find in preview (Ctrl+F)" : "Find in file (Ctrl+F)";
+    return [
+      div().when(Boolean(this.code), el => el.child(headerAction(`${prefix}-find`, "workspace-chrome/search",
+        findLabel, t, (_e, cx) => this.find.toggle(cx), this.find.open))),
+      div().when(Boolean(this.code) && !this.preview, el => el.child(headerAction(`${prefix}-toggle-wrap`, "changes-readable/word-wrap",
+        this.wrap ? "Turn off word wrap" : "Turn on word wrap", t, (_e, cx) => this.toggleWrap(cx), this.wrap))),
+      div().when(Boolean(this.markdown), el => el.child(headerAction(`${prefix}-toggle-preview`,
+        this.preview ? "files/file" : "workspace-chrome/file-text", this.preview ? "Show source" : "Markdown preview", t,
+        (_e, cx) => {
+          this.preview = !this.preview;
+          this.updateFindTarget();
+          if (!this.find.open) this.handle.focus();
+          cx.notify();
+        }))),
+    ];
+  }
+
+  // The panel's box in layout px once the overlay has been measured: its size (stored or the
+  // default share) and its place, centered plus the saved offset and kept on screen.
+  popupMetrics() {
+    if (!this.viewport) return null;
+    const w = clamp(this.popupSize?.w ?? Math.round(this.viewport.width * POPUP_WIDTH), POPUP_MIN_W, this.viewport.width);
+    const h = clamp(this.popupSize?.h ?? Math.round(this.viewport.height * POPUP_HEIGHT), POPUP_MIN_H, this.viewport.height);
+    return { w, h,
+      left: clamp(Math.round((this.viewport.width - w) / 2 + this.popupAt.x), 0, this.viewport.width - w),
+      top: clamp(Math.round((this.viewport.height - h) / 2 + this.popupAt.y), 0, this.viewport.height - h) };
+  }
+
+  // A large popup: the same preview in a panel over a veil that covers the whole window. The veil
+  // takes every press outside the panel (closing the popup), so the files under it never see one
+  // and no menu opens above it. The title bar moves the panel and the corner grip resizes it.
+  renderPopup(cx) {
+    const t = theme();
+    const label = this.file ? `${this.popup.root} / ${this.file}` : "";
+    const box = this.popupMetrics();
+    // The picture over the file it came from: the file stays mounted under it, so coming back keeps
+    // the spot and the find highlights.
+    const layer = this.imageLayer;
+
+    // Event positions and the measured overlay are window px; element styles are layout px.
+    const track = (event, cx) => {
+      const drag = this.drag;
+      if (!drag) return;
+      // Mouse up clears the drag; a move with no left button held means it ended outside the window.
+      if (event.pressed_button !== "left") {
+        this.drag = null;
+        this.persistDrag(drag);
+        cx.notify();
+        return;
+      }
+      const zoom = popupZoom();
+      const dx = (event.position.x - drag.px) / zoom, dy = (event.position.y - drag.py) / zoom;
+      if (drag.move) this.popupAt = { x: drag.ax + dx, y: drag.ay + dy };
+      else this.popupSize = { w: Math.max(POPUP_MIN_W, Math.round(drag.w + dx)),
+        h: Math.max(POPUP_MIN_H, Math.round(drag.h + dy)) };
+      cx.notify();
+    };
+    const panel = box && v_flex().absolute().left(box.left).top(box.top).w(box.w).h(box.h)
+      .min_h(0).overflow_hidden().rounded(10)
+      .bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+      .shadow_lg()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_down("right", (_e, cx) => cx.stop_propagation())
+      .child(h_flex().h(34).flex_none().px(12).gap(4).items_center().border_b(1).border_color(t.border)
+        .cursor_default()
+        .on_mouse_down("left", (event, cx) => {
+          cx.stop_propagation();
+          this.drag = { move: true, px: event.position.x, py: event.position.y,
+            ax: this.popupAt.x, ay: this.popupAt.y };
+        })
+        .child(div().font_medium().flex_none().child("Files"))
+        .child(div().flex_1().min_w(0).overflow_hidden().tooltip(layer?.title || label)
+          .child(div().truncate().text_size(12).text_color(t.dim).child(layer?.title || label)))
+        .when(Boolean(layer), el => el.child(headerAction("files-popup-back", "workspace-chrome/chevron-left",
+          "Back to the file", t, (_e, cx) => { this.imageLayer = null; this.imageViewport.reset(); cx.notify(); })))
+        // The picture layer has no text: find, wrap and source/preview mean nothing over it.
+        .when(!layer, el => el.children(this.headerActions(t, cx, "files-popup")))
+        .child(headerAction("files-popup-panel", "files-explorer/arrow-down-right", "Show in the side panel", t, () => this.openInPanel()))
+        .child(headerAction("files-popup-close", "workspace-chrome/x", "Close (Esc)", t, () => closeOverlay(this.overlay))))
+      .when(this.find.open, el => el.child(this.find.render("files-popup-find-bar", t)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())))
+      // A real flex column: a plain div has no layout, and the image viewport inside it (a percent-
+      // sized picture) would collapse to nothing. The panel's own body is a v_flex already.
+      .child(v_flex().flex_1().min_h(0).relative()
+        .child(this.fileBody(t))
+        .when(Boolean(layer), el => el.child(div().absolute().inset_0().bg(t.background)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .child(this.imageViewport.render(layer.source, t))))
+        .child(this.resizeGrip(t)));
+    const root = div().id("files-popup").size_full().relative()
+      // The native dialog's veil: dark, and every press outside the panel closes the popup.
+      .bg("#00000059").track_focus(this.handle)
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); closeOverlay(this.overlay); })
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); closeOverlay(this.overlay); })
+      .on_size_change(({ width, height }, cx) => {
+        const zoom = popupZoom(), viewport = { width: width / zoom, height: height / zoom };
+        if (this.viewport && Math.abs(viewport.width - this.viewport.width) < 2
+          && Math.abs(viewport.height - this.viewport.height) < 2) return;
+        this.viewport = viewport;
+        cx.notify();
+      })
+      .on_key_down((event, cx) => {
+        if (event.key !== "escape") return;
+        // The picture layer is the innermost thing Esc closes.
+        if (this.imageLayer) {
+          this.imageLayer = null;
+          this.imageViewport.reset();
+          cx.stop_propagation();
+          cx.notify();
+          return;
+        }
+        if (this.find.open) return;
+        closeOverlay(this.overlay);
+        cx.stop_propagation();
+      })
+      .on_window_mouse_move(track)
+      .on_window_mouse_up("left", (event, cx) => {
+        const drag = this.drag;
+        if (!drag) return;
+        this.drag = null;
+        this.persistDrag(drag);
+        cx.notify();
+      })
+      .when(Boolean(panel), el => el.child(panel));
+    return this.find.bind(root, cx => this.find.show(cx));
+  }
+
+  // Where a finished drag leaves the panel: remembered across popups.
+  persistDrag(drag) {
+    if (drag.move) setShared(POPUP_AT_KEY, this.popupAt);
+    else setShared(POPUP_SIZE_KEY, this.popupSize);
+  }
+
   render(cx) {
+    if (this.popup) return this.renderPopup(cx);
+    this.acceptPreview(cx);
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
     const t = theme();
     const bare = props()?.bare === true;
-    const findLabel = this.find.open ? "Close find (Esc)" : this.preview ? "Find in preview (Ctrl+F)" : "Find in file (Ctrl+F)";
     const searching = Boolean(this.pathSearch), hasQuery = searching && Boolean(this.pathInput.value().trim());
     const panel = v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .track_focus(this.handle)
@@ -617,18 +884,9 @@ export default class Files extends View {
         .when(!this.file && Boolean(this.root), el => el.child(headerAction("files-search-paths", "workspace-chrome/search",
           searching ? "Close search (Esc)" : "Search files and folders (Ctrl+F)", t,
           (_e, cx) => searching ? this.closePathSearch(cx) : this.showPathSearch(cx), searching)))
-        .when(Boolean(this.code), el => el.child(headerAction("files-find", "workspace-chrome/search",
-          findLabel, t, (_e, cx) => this.find.toggle(cx), this.find.open)))
-        .when(Boolean(this.code) && !this.preview, el => el.child(headerAction("files-toggle-wrap", "changes-readable/word-wrap",
-          this.wrap ? "Turn off word wrap" : "Turn on word wrap", t, (_e, cx) => this.toggleWrap(cx), this.wrap)))
-        .when(Boolean(this.markdown), el => el.child(headerAction("files-toggle-preview",
-          this.preview ? "files/file" : "workspace-chrome/file-text", this.preview ? "Show source" : "Markdown preview", t,
-          (_e, cx) => {
-            this.preview = !this.preview;
-            this.updateFindTarget();
-            if (!this.find.open) this.handle.focus();
-            cx.notify();
-          })))
+        .when(Boolean(this.file), el => el.child(headerAction("files-open-popup", "files-explorer/arrow-up-left",
+          "Open in a popup", t, (_e, cx) => this.openPreview(this.file, cx, true))))
+        .when(Boolean(this.file), el => el.child(h_flex().flex_none().items_center().children(this.headerActions(t, cx))))
         .when(!this.file && !searching && Boolean(this.entries.get("")?.some(entry => entry.dir)), el => el.child(h_flex().flex_none().items_center()
           .child(headerAction("files-expand-all", this.expansion ? "workspace-chrome/spinner" : "files-explorer/expand-all",
             this.expansion ? "Expanding folders…" : "Expand all folders", t, (_e, cx) => this.expandAll(cx), false, Boolean(this.expansion)))

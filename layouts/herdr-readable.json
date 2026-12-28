@@ -206,6 +206,12 @@
           "label": "Folded"
         }
       ]
+    },
+    "popup_views": {
+      "kind": "switch",
+      "label": "Open views in a popup",
+      "description": "Files, changes and commit files open in a large floating window instead of the side panel; drag it by its title bar, resize it from the bottom-right corner, and click outside it to close.",
+      "default": true
     }
   },
   "type": "row",

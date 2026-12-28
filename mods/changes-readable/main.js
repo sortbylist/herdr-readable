@@ -1,11 +1,11 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup, Scrollbar, TextView, v_resizable, resizable_panel } from "gpui-base";
-import { spaces, readTextFile, watchFolder, theme, settings, window, layout, props, pickFolder } from "herdr";
+import { spaces, readTextFile, watchFolder, theme, settings, window, layout, props, pickFolder, layoutOptions, openOverlay, closeOverlay, run, shared, setShared } from "herdr";
 import { ContentFind } from "./content-find.js";
 import { DiffView } from "./diff-view.js";
 import { withInputPaste } from "./input-paste.js";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
-import { imagePath, ImageViewport, loadImage } from "./image-preview.js";
+import { imageCache, imagePath, ImageViewport, loadImage } from "./image-preview.js";
 import { loadImages, markdownBody } from "./markdown-body.js";
 import { dirname, segments } from "./markdown-images.js";
 import * as git from "./git.js";
@@ -24,6 +24,40 @@ const stageable = file => file.unstaged && !file.dir && !file.conflict;
 const POLL_MS = 60000, WATCH_LIMIT = 8, STATUS_CONCURRENCY = 2, MAX_DIFF_LINES = 1500;
 const shorten = (line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line;
 const commitFileLabel = file => file.previous ? `${file.previous} → ${file.path}` : file.path;
+// Files, changes and commit files open in a popup centered on the Herdr window unless the layout
+// option is off. A click reads layoutOptions() itself, so it uses the current value whatever the
+// panel last rendered with.
+// A popup's ↗ asks the panel to show the same file inline; shared says which.
+const previewShared = "herdr-readable.git-preview";
+// The popup is one full-window overlay of kind "window" that draws its own veil and a panel
+// inside it. The veil swallows presses outside the panel (closing it), so nothing under it sees
+// them and no menu can open above it; the title bar moves the panel and the corner grip resizes
+// it, both as plain view state, so the box follows the pointer.
+const POPUP_WINDOW = "herdr-readable.git-preview-panel";
+const POPUP_SIZE_KEY = "git.popup-size";
+// The panel's offset from centered, in layout px (0, 0 is the middle).
+const POPUP_AT_KEY = "git.popup-at";
+const POPUP_WIDTH = 0.8, POPUP_HEIGHT = 0.86, POPUP_MIN_W = 520, POPUP_MIN_H = 360;
+const popupZoom = () => Number(settings()?.zoom) || 1;
+// A popup's markdown images take most of its height (minus the 34 px header and the body's
+// padding), so a README reads like a page; the side panel keeps markdownBody's default cap.
+const popupImageHeight = height => height
+  ? Math.max(280, Math.round((height - 34 - 40) * 0.6)) : 280;
+// Stored in layout px, the unit openOverlay and element styles both take. shared() is the only
+// store every popup copy sees: localStorage is keyed by a copy's props, and each popup gets fresh
+// props (its overlay id), so a size written there is never read back by the next popup.
+const storedPopupSize = () => {
+  const size = shared(POPUP_SIZE_KEY);
+  return size?.w >= POPUP_MIN_W && size?.h >= POPUP_MIN_H ? size : null;
+};
+const storedPopupAt = () => {
+  const at = shared(POPUP_AT_KEY);
+  return Number.isFinite(at?.x) && Number.isFinite(at?.y) ? at : null;
+};
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+// The parts of a status file a popup needs to fetch the same diff the panel shows.
+const popupFile = file => ({ path: file.path, kind: file.kind, letter: file.letter, staged: file.staged,
+  unstaged: file.unstaged, conflict: file.conflict, dir: file.dir, sub: file.sub, previous: file.previous });
 
 // Keep only the first lines of a diff: exec returns up to 8 MiB and the view shows 1,500.
 function diffLines(stdout, showRename = false) {
@@ -48,7 +82,8 @@ function action(id, icon, label, active, t, onClick, size = 24, press = false, s
     .accessibility_label(label).tooltip(label)
     .text_color(active ? t.foreground : t.muted).when(active, (el) => el.bg(t.selected))
     .hover((style) => style.bg(t.hover))
-    .when(press, (el) => el.on_mouse_down("left", (event, cx) => { cx.stop_propagation(); onClick(event, cx); }))
+    // A press on a window control is the control's, not a drag of the window.
+    .on_mouse_down("left", (event, cx) => { cx.stop_propagation(); if (press) onClick(event, cx); })
     .when(!press, (el) => el.on_click((event, cx) => onClick(event, cx)))
     .child(svg(`mods/${icon}.svg`).size(size - 9).when(spin, (el) => el.spin(900)));
 }
@@ -81,17 +116,46 @@ function buildTree(files) {
 
 export default class Git extends View {
   init(_props, cx) {
-    this.mode = localStorage.getItem("git.mode") === "history" ? "history" : "changes";
+    this.overlay = props()?.overlay ?? null;
+    this.popupRequest = this.overlay ? props()?.popup ?? null : null;
+    this.mode = this.popupRequest ? (this.popupRequest.mode === "history" ? "history" : "changes")
+      : localStorage.getItem("git.mode") === "history" ? "history" : "changes";
     this.handle = cx.focus_handle();
     this.diff = new DiffView(cx);
     this.diffSource = "";
     this.diffTarget = { select: (range) => this.diff.reveal(range) };
-    this.historyDiff = new DiffView(cx);
-    this.historyDiffTarget = { select: (range) => this.historyDiff.reveal(range) };
     this.find = new ContentFind(this.handle, cx);
     this.imageViewport = new ImageViewport();
     this.markdownImages = new Map();
     this.wrap = localStorage.getItem("diff.wrap") !== "false";
+    this.historyDiff = new DiffView(cx);
+    this.historyDiffTarget = { select: (range) => this.historyDiff.reveal(range) };
+    if (this.popupRequest) {
+      const request = this.popupRequest;
+      // The panel's size and offset (layout px) and the overlay's measured box (layout px).
+      this.popupSize = storedPopupSize();
+      this.popupAt = storedPopupAt() ?? { x: 0, y: 0 };
+      this.viewport = null;
+      this.drag = null;
+      this.wrap = request.wrap ?? this.wrap;
+      this.spaceKey = key();
+      this.repos = [{ ...request.repo, kind: "main" }];
+      this.aliases = [];
+      this.status = new Map([[request.repo.key, { files: [request.file], hasHead: Boolean(request.hasHead), branch: request.repo.branch ?? "" }]]);
+      this.open = { key: request.repo.key, path: request.file.path };
+      this.history = { commits: [], selected: request.commit ?? null, files: null, file: request.file, tab: "files", branches: null, tags: [], ref: null, loading: false, error: null, at: 0 };
+      this.markdown = Boolean(request.markdown);
+      this.preview = this.image = this.note = null;
+      // The pictures the opener already had decoded (panel → popup) and one asked to open on top.
+      this.markdownImages = new Map(Object.entries(request.images ?? {}).map(([path, source]) => [path, { source }]));
+      this.imageLayer = request.image ?? null;
+      if (request.mode === "history") {
+        this.loadPopupDiff(cx);
+        if (this.markdown && markdownPath(request.file.path)) this.loadPopupMarkdown(cx);
+      } else this.reloadPreview(cx);
+      this.handle.focus();
+      return;
+    }
     this.historySearch = InputState.new({ placeholder: "Search commits" });
     this.historySearch.on("change", (_event, cx) => {
       this.historyQuery = this.historySearch.value();
@@ -112,7 +176,158 @@ export default class Git extends View {
     this.input.on("blur", (_event, cx) => { this.typing = false; this.saveDraft(); cx.notify(); });
     this.spaceViews = new Map();
     this.reset("", null);
+    this.previewRequest = shared(previewShared)?.id ?? null;
     cx.timer.every(500, cx => this.tick(cx));
+  }
+
+  // One popup at a time, over the whole window: the same key replaces the open one.
+  popup(repo, request) {
+    openOverlay({ mod: "changes-readable", kind: "window", frame: "none", key: POPUP_WINDOW,
+      width: 1, height: 1,
+      props: { popup: { ...request, repo: { key: repo.key, root: repo.root, on: repo.on ?? null, name: repo.name, branch: repo.branch ?? null },
+        wrap: this.wrap, images: imageCache(this.markdownImages) } } });
+  }
+
+  // A markdown image: the same popup, the picture over the file it came from. From the side panel
+  // the popup is opened with the image on top; inside the popup the layer is just raised.
+  showImageLayer(source, title, cx) {
+    if (this.popupRequest) {
+      this.imageLayer = { source, title };
+      this.imageViewport.reset();
+      cx?.notify();
+      return;
+    }
+    const repo = this.repoFor(this.open?.key), file = this.fileFor(this.open);
+    if (!repo || !file) return;
+    this.popup(repo, { mode: "changes", file: popupFile(file),
+      hasHead: Boolean(this.status.get(repo.key)?.hasHead), markdown: this.markdown, image: { source, title } });
+  }
+
+  // The corner grip: a press starts a resize; the overlay's mouse move and release finish it.
+  resizeGrip(t) {
+    return div().id("git-popup-resize").absolute().bottom_0().right_0().size(16).cursor_nwse_resize()
+      .on_mouse_down("left", (event, cx) => {
+        cx.stop_propagation();
+        const box = this.popupMetrics();
+        if (!box) return;
+        this.drag = { move: false, px: event.position.x, py: event.position.y, w: box.w, h: box.h };
+      })
+      // Two faint stripes: the usual resize corner.
+      .child(div().absolute().bottom(3).right(3).w(9).h(1).bg(t.dim))
+      .child(div().absolute().bottom(7).right(3).w(5).h(1).bg(t.dim));
+  }
+
+  // A click on a change opens the popup, unless the layout option asks for the side panel.
+  openPreview(repo, file, cx, asPopup = layoutOptions().popup_views !== false) {
+    if (!asPopup || file.dir) {
+      this.pick(repo.key, file.path, cx);
+      return;
+    }
+    this.popup(repo, { mode: "changes", file: popupFile(file),
+      hasHead: Boolean(this.status.get(repo.key)?.hasHead), markdown: markdownPath(file.path) && this.markdown });
+  }
+
+  // A click on a History file opens the same popup, showing that commit's diff.
+  openCommitPreview(repo, commit, file, cx, asPopup = layoutOptions().popup_views !== false) {
+    if (!asPopup) {
+      this.pickCommitFile(file, cx);
+      return;
+    }
+    this.popup(repo, { mode: "history", commit, file });
+  }
+
+  // A popup's own diff fetch: the panel's status refresh never runs here.
+  loadPopupDiff(cx) {
+    const request = this.popupRequest, repo = this.repos[0], token = this.fileToken = {};
+    cx.spawn(async cx => {
+      let lines;
+      try {
+        const result = await git.commitFileDiff(repo, request.commit, request.file.path, request.file.previous);
+        if (result.code !== 0) throw new Error(result.stderr);
+        lines = diffLines(result.stdout, Boolean(request.file.previous));
+      } catch (error) {
+        lines = [`Cannot preview this diff: ${error.message ?? error}`];
+      }
+      if (this.fileToken !== token) return;
+      this.historyDiff.setLines(lines.map(shorten));
+      this.updateFindTarget();
+      cx.notify();
+    });
+  }
+
+  // The History popup's Markdown is the file as that commit has it, not the worktree's copy.
+  loadPopupMarkdown(cx) {
+    const request = this.popupRequest, repo = this.repos[0], path = request.file.path, token = this.markdownToken = {};
+    cx.spawn(async cx => {
+      const result = await git.show(repo, `${request.commit.hash}:${path}`).catch(() => null);
+      if (this.markdownToken !== token || !this.markdown) return;
+      const text = result?.code === 0 ? result.stdout : null;
+      const content = text === null ? null : text.replace(/\r\n/g, "\n").slice(0, 400000);
+      this.preview = text === null || text.includes("\0")
+        ? { error: "Cannot preview this Markdown file" }
+        : { text: content, truncated: text.length > 400000,
+            parts: segments(content, dirname(path)) };
+      if (this.preview.parts) loadImages(this.preview.parts, this.markdownImages, repo.on, cx);
+      this.updateFindTarget();
+      cx.notify();
+    });
+  }
+
+  // The popup's ↘: the same file, shown inline in the side panel. The click happens in a dialog the
+  // panel's mod cannot see, so shared "herdr-readable.git-preview" carries the request; the panel
+  // itself is shown from here, because a hidden panel's copy does not render (and so cannot see
+  // the request) until something shows it.
+  openInPanel() {
+    const request = this.popupRequest;
+    setShared(previewShared, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, mode: this.mode,
+      wrap: this.wrap, markdown: this.markdown, repo: request.repo, file: request.file,
+      commit: request.commit, hasHead: request.hasHead, images: imageCache(this.markdownImages) });
+    run("layout.select", { stack: "panel-body", child: "changes" });
+    run("layout.show", { id: "panel" });
+    closeOverlay(this.overlay);
+  }
+
+  // A popup asked to show its file in the panel: the same view, wide. render() cannot focus,
+  // blur or notify, so the hand-off runs as a task; a request no loaded repo can serve yet is
+  // left unconsumed, and the render that follows the repository load retries it.
+  acceptPreview(cx) {
+    const request = shared(previewShared);
+    if (!request || request.id === this.previewRequest) return;
+    const repo = this.repoFor(request.repo.key);
+    if (!repo || repo.root !== request.repo.root) return;
+    this.previewRequest = request.id;
+    cx.timer.after(0, cx => this.takePreview(request, cx));
+  }
+
+  takePreview(request, cx) {
+    // The panel may have switched spaces between the click and this task.
+    if (key() !== this.spaceKey) return;
+    if (request.mode === "history") {
+      // The popup's commit belongs to its repo: historyRepo() must answer with that one before
+      // setMode's loadHistory runs, or that load replaces the commit selected below.
+      if (this.filter && this.filter !== request.repo.key) this.filter = null;
+      this.rememberedRepo = request.repo.key;
+      if (this.mode !== "history") this.setMode("history", cx);
+      this.selectCommit(request.commit, cx);
+      this.pickCommitFile(request.file, cx);
+    } else {
+      if (this.mode !== "changes") this.setMode("changes", cx);
+      if (this.filter && this.filter !== request.repo.key) this.filter = null;
+      this.open = { key: request.repo.key, path: request.file.path };
+      this.preview = this.image = null;
+      this.imageViewport.reset();
+      this.markdownImages = new Map(Object.entries(request.images ?? {}).map(([path, source]) => [path, { source }]));
+      this.setLines([]);
+      this.markdown = Boolean(request.markdown);
+      // reloadPreview loads the Markdown itself once `this.markdown` is set; showing it here
+      // would fetch the same file a second time.
+      this.reloadPreview(cx);
+    }
+    this.wrap = request.wrap ?? this.wrap;
+    run("layout.select", { stack: "panel-body", child: "changes" });
+    run("layout.show", { id: "panel" });
+    this.handle.focus();
+    cx.notify();
   }
 
   reset(spaceKey, space) {
@@ -506,17 +721,21 @@ export default class Git extends View {
   showMarkdown(show, cx) {
     this.markdown = show;
     if (!this.find.open) this.handle.focus();
-    if (show && markdownPath(this.open?.path)) {
+    const path = this.popupRequest ? this.popupRequest.file.path : this.open?.path;
+    if (show && markdownPath(path)) {
       this.preview = null;
-      cx.spawn(async cx => { await this.loadMarkdown(cx); cx.notify(); });
+      if (this.mode === "history") this.loadPopupMarkdown(cx);
+      else cx.spawn(async cx => { await this.loadMarkdown(cx); cx.notify(); });
     }
     this.updateFindTarget();
     cx.notify();
   }
 
   updateFindTarget() {
+    // A History popup can preview its commit's Markdown; the History panel only ever shows the diff.
     if (this.mode === "history") {
-      this.find.setTarget(this.history.file && this.historyDiff.rows.length ? this.historyDiff.text : undefined,
+      if (this.popupRequest && this.markdown && markdownPath(this.popupRequest.file.path)) this.find.setTarget(this.preview?.text);
+      else this.find.setTarget(this.history.file && this.historyDiff.rows.length ? this.historyDiff.text : undefined,
         this.historyDiffTarget);
       return;
     }
@@ -969,7 +1188,7 @@ export default class Git extends View {
     return h_flex().id(`git-file-${repo.key}-${file.path}`).h(28).flex_none().pl(indent).pr(8).gap(6).items_center()
       .rounded(7).cursor_pointer().tooltip(file.sub ? `${file.path} (submodule)` : file.path)
       .when(selected, (row) => row.bg(t.selected))
-      .hover((style) => style.bg(t.hover)).on_click((_event, cx) => this.pick(repo.key, file.path, cx))
+      .hover((style) => style.bg(t.hover)).on_click((_event, cx) => this.openPreview(repo, file, cx))
       .when(canOpenExplorer(target, repo.on), (row) => row.on_mouse_down("right", (_event, cx) => {
         cx.stop_propagation();
         explorerMenu(target, file.letter === "D" ? "parent" : "file");
@@ -991,6 +1210,7 @@ export default class Git extends View {
       .when(markdownPath(file.path), (el) => el
         .child(action("git-show-diff", "workspace-chrome/git-compare", "Diff", !this.markdown, t, (_event, cx) => this.showMarkdown(false, cx)))
         .child(action("git-show-markdown", "workspace-chrome/file-text", "Markdown preview", this.markdown, t, (_event, cx) => this.showMarkdown(true, cx))))
+      .when(!file.dir, (el) => el.child(action("git-open-popup", "changes-readable/arrow-up-left", "Open in a popup", false, t, (_event, cx) => this.openPreview(repo, file, cx, true))))
       .child(action("git-find", "workspace-chrome/search", findLabel, this.find.open, t, (_event, cx) => this.find.toggle(cx)))
       .when(!showingMarkdown, (el) => el.child(action("git-wrap", "changes-readable/word-wrap",
         this.wrap ? "Turn off word wrap" : "Turn on word wrap", this.wrap, t, (_event, cx) => {
@@ -1010,7 +1230,9 @@ export default class Git extends View {
         "This folder is a separate Git repository. Its changes appear in their own group. Use Add repository… to include it if needed.", t));
     }
     if (imagePath(selection.path)) {
-      if (this.image?.source) return this.imageViewport.render(this.image.source, t);
+      if (this.image?.source) return this.imageViewport.render(this.image.source, t,
+        // In the popup the image is already large; in the panel a click opens the popup on it.
+        this.popupRequest ? null : () => this.openPreview(this.repoFor(selection.key), this.fileFor(selection), null, true));
       return div().p(12).child(readableText("git-image-status", this.image?.error ?? "Loading image…", t, size));
     }
     if (markdownPath(selection.path) && this.markdown) {
@@ -1020,6 +1242,9 @@ export default class Git extends View {
           .child(markdownBody(parts, t, {
             id: `git-markdown-${JSON.stringify([selection.key, selection.path])}`,
             find: this.find,
+            // A picture opens the same popup with the picture on top: one window, not a second one.
+            onImage: (source, title, cx) => this.showImageLayer(source, title, cx),
+            imageHeight: popupImageHeight(this.popupRequest ? this.popupMetrics()?.h : null),
             onSelection: (content, cx) => { if (content?.text) cx.write_to_clipboard(content.text); },
           }))
           .when(truncated, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("Markdown preview truncated")));
@@ -1176,7 +1401,7 @@ export default class Git extends View {
     const color = file.letter === "A" ? t.ansi2 : file.letter === "D" || file.letter === "U" ? t.ansi1 : t.blocked;
     return h_flex().id(`git-commit-file-${file.path}`).h(24).flex_none().pl(20).pr(8).gap(6).items_center().rounded(5)
       .cursor_pointer().tooltip(label).hover((style) => style.bg(t.hover))
-      .on_click((_event, cx) => this.pickCommitFile(file, cx))
+      .on_click((_event, cx) => this.openCommitPreview(this.historyRepo(), this.history.selected, file, cx))
       .child(div().w(12).flex_none().text_size(11).text_color(color).child(file.letter))
       .child(div().flex_1().min_w(0).truncate().text_size(11).child(label));
   }
@@ -1193,6 +1418,8 @@ export default class Git extends View {
         .child("←"))
       .child(div().flex_1().min_w(0).overflow_hidden().tooltip(label)
         .child(readableText("git-history-path", label, t, 11).truncate()))
+      .child(action("git-commit-open-popup", "changes-readable/arrow-up-left", "Open in a popup", false, t,
+        (_event, cx) => this.openCommitPreview(this.historyRepo(), this.history.selected, this.history.file, cx, true)))
       .child(action("git-commit-find", "workspace-chrome/search",
         this.find.open ? "Close find (Esc)" : "Find in diff (Ctrl+F)", this.find.open, t,
         (_event, cx) => this.find.toggle(cx)))
@@ -1319,7 +1546,143 @@ export default class Git extends View {
             .child(this.previewBody(t, size)))));
   }
 
+  // The panel's box in layout px once the overlay has been measured: its size (stored or the
+  // default share) and its place, centered plus the saved offset and kept on screen.
+  popupMetrics() {
+    if (!this.viewport) return null;
+    const w = clamp(this.popupSize?.w ?? Math.round(this.viewport.width * POPUP_WIDTH), POPUP_MIN_W, this.viewport.width);
+    const h = clamp(this.popupSize?.h ?? Math.round(this.viewport.height * POPUP_HEIGHT), POPUP_MIN_H, this.viewport.height);
+    return { w, h,
+      left: clamp(Math.round((this.viewport.width - w) / 2 + this.popupAt.x), 0, this.viewport.width - w),
+      top: clamp(Math.round((this.viewport.height - h) / 2 + this.popupAt.y), 0, this.viewport.height - h) };
+  }
+
+  // A large popup: the same diff or Markdown in a panel over a veil that covers the whole window.
+  // The veil takes every press outside the panel (closing the popup), so nothing under it sees one
+  // and no menu opens above it. The title bar moves the panel and the corner grip resizes it.
+  renderPopup(cx) {
+    const t = theme(), size = settings().font_size, request = this.popupRequest;
+    const file = request.file, showingMarkdown = this.markdown && markdownPath(file.path);
+    const label = `${request.repo.name ?? request.repo.root} / ${this.mode === "history" ? commitFileLabel(file) : file.path}`;
+    const findLabel = this.find.open ? "Close find (Esc)" : showingMarkdown ? "Find in preview (Ctrl+F)" : "Find in diff (Ctrl+F)";
+    const box = this.popupMetrics();
+    const layer = this.imageLayer;
+
+    // Event positions and the measured overlay are window px; element styles are layout px.
+    const track = (event, cx) => {
+      const drag = this.drag;
+      if (!drag) return;
+      // Mouse up clears the drag; a move with no left button held means it ended outside the window.
+      if (event.pressed_button !== "left") {
+        this.drag = null;
+        this.persistDrag(drag);
+        cx.notify();
+        return;
+      }
+      const zoom = popupZoom();
+      const dx = (event.position.x - drag.px) / zoom, dy = (event.position.y - drag.py) / zoom;
+      if (drag.move) this.popupAt = { x: drag.ax + dx, y: drag.ay + dy };
+      else this.popupSize = { w: Math.max(POPUP_MIN_W, Math.round(drag.w + dx)),
+        h: Math.max(POPUP_MIN_H, Math.round(drag.h + dy)) };
+      cx.notify();
+    };
+    const panel = box && v_flex().absolute().left(box.left).top(box.top).w(box.w).h(box.h)
+      .min_h(0).overflow_hidden().rounded(10)
+      .bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+      .shadow_lg()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_down("right", (_e, cx) => cx.stop_propagation())
+      .child(h_flex().h(34).flex_none().px(12).gap(4).items_center().border_b(1).border_color(t.border)
+        .cursor_default()
+        .on_mouse_down("left", (event, cx) => {
+          cx.stop_propagation();
+          this.drag = { move: true, px: event.position.x, py: event.position.y,
+            ax: this.popupAt.x, ay: this.popupAt.y };
+        })
+        .child(div().font_medium().flex_none().child(this.mode === "history" ? "History" : "Git"))
+        // Plain text, not a selectable TextView: a selectable one shows the I-beam over the title bar.
+        .child(div().flex_1().min_w(0).overflow_hidden().tooltip(layer?.title || label)
+          .child(div().truncate().text_size(11).text_color(t.dim).child(layer?.title || label)))
+        // Only the changes popup stacks a picture over its file; History shows the picture directly.
+        .when(Boolean(layer) && this.mode === "changes", (el) => el.child(action("git-popup-back", "workspace-chrome/chevron-left",
+          "Back to the file", false, t, (_event, cx) => { this.imageLayer = null; this.imageViewport.reset(); cx.notify(); })))
+        // The picture layer has no text: diff/preview, find and wrap mean nothing over it.
+        .when(!layer && markdownPath(file.path), (el) => el
+          .child(action("git-popup-diff", "workspace-chrome/git-compare", "Diff", !this.markdown, t, (_event, cx) => this.showMarkdown(false, cx)))
+          .child(action("git-popup-markdown", "workspace-chrome/file-text", "Markdown preview", this.markdown, t, (_event, cx) => this.showMarkdown(true, cx))))
+        .when(!layer, (el) => el.child(action("git-popup-find", "workspace-chrome/search", findLabel, this.find.open, t, (_event, cx) => this.find.toggle(cx))))
+        .when(!layer && !showingMarkdown, (el) => el.child(action("git-popup-wrap", "changes-readable/word-wrap",
+          this.wrap ? "Turn off word wrap" : "Turn on word wrap", this.wrap, t, (_event, cx) => {
+            this.wrap = !this.wrap;
+            (this.mode === "history" ? this.historyDiff : this.diff).selectedRows.clear();
+            localStorage.setItem("diff.wrap", String(this.wrap));
+            cx.notify();
+          })))
+        .child(action("git-popup-panel", "changes-readable/arrow-down-right", "Show in the side panel", false, t, () => this.openInPanel()))
+        .child(action("git-popup-close", "workspace-chrome/x", "Close (Esc)", false, t, () => closeOverlay(this.overlay))))
+      .when(this.find.open, (el) => el.child(this.find.render("git-popup-find-bar", t)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())))
+      // A real flex column: a plain div has no layout, and the image viewport inside it (a percent-
+      // sized picture) would collapse to nothing. The panel's own body is a v_flex already.
+      .child(v_flex().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
+        .child(this.mode === "history" && !showingMarkdown
+          ? (this.historyDiff.rows.length ? this.historyDiff.render(`git-popup-diff-${JSON.stringify([file.path, this.wrap])}`, this.find, t, size, this.wrap)
+            : div().p(12).child(readableText("git-popup-loading", "Loading diff…", t, size)))
+          : this.previewBody(t, size))
+        // Inside the body, so the title bar's back button stays clickable above it.
+        .when(Boolean(layer), (el) => el.child(div().absolute().inset_0().bg(t.background)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .child(this.imageViewport.render(layer.source, t)))))
+      .when(Boolean(this.note), (el) => el.child(div().flex_none().px(12).pb(8)
+        .child(readableText("git-popup-note", this.note, t, 11, t.ansi1))))
+      .when(Boolean(box), (el) => el.child(this.resizeGrip(t)));
+    const root = div().id("git-popup").size_full().relative()
+      // The native dialog's veil: dark, and every press outside the panel closes the popup.
+      .bg("#00000059").track_focus(this.handle)
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); closeOverlay(this.overlay); })
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); closeOverlay(this.overlay); })
+      .on_size_change(({ width, height }, cx) => {
+        const zoom = popupZoom(), viewport = { width: width / zoom, height: height / zoom };
+        if (this.viewport && Math.abs(viewport.width - this.viewport.width) < 2
+          && Math.abs(viewport.height - this.viewport.height) < 2) return;
+        this.viewport = viewport;
+        cx.notify();
+      })
+      .on_key_down((event, cx) => {
+        if (event.key !== "escape") return;
+        // The picture layer is the innermost thing Esc closes.
+        if (this.imageLayer) {
+          this.imageLayer = null;
+          this.imageViewport.reset();
+          cx.stop_propagation();
+          cx.notify();
+          return;
+        }
+        if (this.find.open) return;
+        closeOverlay(this.overlay);
+        cx.stop_propagation();
+      })
+      .on_window_mouse_move(track)
+      .on_window_mouse_up("left", (event, cx) => {
+        const drag = this.drag;
+        if (!drag) return;
+        this.drag = null;
+        this.persistDrag(drag);
+        cx.notify();
+      })
+      .when(Boolean(panel), (el) => el.child(panel));
+    return this.find.bind(root, cx => this.find.show(cx));
+  }
+
+  // Where a finished drag leaves the panel: remembered across popups.
+  persistDrag(drag) {
+    if (drag.move) setShared(POPUP_AT_KEY, this.popupAt);
+    else setShared(POPUP_SIZE_KEY, this.popupSize);
+  }
+
   render(cx) {
+    if (this.popupRequest) return this.renderPopup(cx);
+    this.acceptPreview(cx);
     this.tick(cx);
     const t = theme(), bare = props()?.bare === true;
     const panel = v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
