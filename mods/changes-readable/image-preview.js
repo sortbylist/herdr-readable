@@ -4,6 +4,7 @@ import { Buffer } from "buffer";
 import { createHash } from "crypto";
 import { exists, mkdir, readdir, unlink, writeFile } from "fs/promises";
 import { appHome, exec, settings, window } from "herdr";
+import { execPS } from "./powershell.js";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const CACHE = "data/herdr-readable-image-previews";
@@ -21,7 +22,7 @@ const quote = text => `'${text.replace(/['‘’‚‛]/g, "$&$&")}'`;
 export const imagePath = path => /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(path ?? "");
 
 async function readImage(path, on) {
-  const readWindows = () => exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", `$file = ${quote(path)}\n${WINDOWS_READ}`], { on });
+  const readWindows = () => execPS(["-NoProfile", "-NonInteractive", "-Command", `$file = ${quote(path)}\n${WINDOWS_READ}`], { on });
   if (!on && window()?.platform === "windows" && !settings()?.wsl) return readWindows();
   try {
     return await exec("sh", ["-c", UNIX_READ, "image-preview", path, String(MAX_BYTES + 1)], { on });

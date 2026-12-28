@@ -16,7 +16,7 @@ Herdr 在后台或最小化时，`herdr-readable` 用 PowerShell 和 WPF 在 Win
 - 后台可显示带跳转动作的提醒和 `level: "error"` 的错误。没有跳转动作的错误点 **View** 后只激活 Herdr。Agent 等待输入的错误会按等待状态显示并跳回对应窗格。机器登录提示和无跳转动作的普通提示留在应用内。
 - 只显示一张最新通知；新通知替换旧卡。worker 卡片默认一直显示：点 **View/Dismiss**、Herdr 回到前台、切换 layout 或 `herdr-app` 退出时关闭；另设 6 小时安全上限。
 - worker 卡片不再跟随应用内通知的 5/8 秒超时。一次性回退仍按宿主通知超时；worker 卡片自己执行动作，因此可以持续显示。
-- 优先用 `pwsh.exe`，不可用时尝试 `powershell.exe`。PowerShell 7 直接从父进程定位 Herdr，Windows PowerShell 通过 CIM 定位。脚本遵循各自的执行策略。Windows 可能拒绝将 Herdr 切到前台，这时 View 仍会执行会话跳转动作。
+- 只用 `pwsh.exe`（PowerShell 7），不支持 Windows PowerShell 5.1。PowerShell 7 直接从父进程定位 Herdr；脚本遵循执行策略。Windows 可能拒绝将 Herdr 切到前台，这时 View 仍会执行会话跳转动作。
 
 ### 本机验证与回退
 

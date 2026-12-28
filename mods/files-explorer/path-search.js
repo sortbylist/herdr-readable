@@ -1,4 +1,5 @@
 import { exec, settings, window } from "herdr";
+import { execPS } from "./powershell.js";
 
 export const RESULT_ROWS = 300;
 export const MAX_DEPTH = 40;
@@ -41,7 +42,7 @@ List-Paths (Get-Location).ProviderPath 0
 async function filesystemPaths(cwd, on, query) {
   const windows = () => {
     const literal = query.replace(/['‘’‚‛]/g, "$&$&");
-    return exec("powershell", ["-NoProfile", "-Command", `$query = '${literal}'\n${windowsPaths}`], { cwd, on });
+    return execPS(["-NoProfile", "-NonInteractive", "-Command", `$query = '${literal}'\n${windowsPaths}`], { cwd, on });
   };
   if (!on && window()?.platform === "windows" && !settings()?.wsl) return windows();
   // Run find through sh: a remote Windows machine may have its own unrelated find.exe.

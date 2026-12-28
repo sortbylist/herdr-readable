@@ -1,4 +1,5 @@
 import { exec, settings, window } from "herdr";
+import { powerShellError } from "./powershell.js";
 
 const CACHE_MS = 300000, SCAN_LIMIT = 2000; // Folders visited per discovery; repositories are two levels at most.
 // Exact directory names for automatic discovery only. Explicit roots and Git metadata bypass this list.
@@ -7,7 +8,7 @@ const SKIP_DIRECTORIES = ["node_modules", "vendor", "target", "dist", "build", "
 const quoteSh = value => "'" + value.replaceAll("'", "'\\''") + "'";
 const quotePS = value => "'" + value.replace(/['‘’‚‛]/g, "$&$&") + "'";
 const discoveries = new Map();
-// A remote machine is scanned with sh first; Windows hosts without it fall back to PowerShell.
+// A remote machine is scanned with sh first; Windows hosts without it fall back to PowerShell 7.
 const remoteShells = new Map();
 export const nativeWindows = on => !on && window()?.platform === "windows" && !settings()?.wsl;
 
@@ -316,16 +317,16 @@ export async function discover({ cwd, on, extra, force }) {
   if (!force && cached?.until > Date.now()) return cached.found;
   const local = !on, windows = nativeWindows(on);
   const run = async (shell) => {
-    const args = shell === "powershell"
+    const args = shell === "pwsh.exe"
       ? ["-NoProfile", "-NonInteractive", "-Command", windowsScan.trimEnd() + ` ${quotePS(cwd)} @(${extra.map(quotePS).join(",")})`]
       : ["-c", unixScan, "git-panel", unixModules, cwd, ...extra];
-    return exec(shell, args, { on, timeout: 20000 }).catch(error => ({ code: -1, stdout: "", stderr: String(error.message ?? error) }));
+    return exec(shell, args, { on, timeout: 20000 }).catch(error => ({ code: -1, stdout: "", stderr: powerShellError(error) }));
   };
-  let result, shell = windows ? "powershell" : "sh", failure = "";
+  let result, shell = windows ? "pwsh.exe" : "sh", failure = "";
   if (local) {
     result = await run(shell);
   } else {
-    const known = remoteShells.get(on), order = known ? [known, known === "sh" ? "powershell" : "sh"] : ["sh", "powershell"];
+    const known = remoteShells.get(on), order = known ? [known, known === "sh" ? "pwsh.exe" : "sh"] : ["sh", "pwsh.exe"];
     for (const candidate of order) {
       result = await run(candidate);
       if (result.code === 0) { shell = candidate; remoteShells.set(on, candidate); break; }
@@ -333,7 +334,7 @@ export async function discover({ cwd, on, extra, force }) {
     }
   }
   if (result.code !== 0) throw new Error(failure || result.stderr.trim() || "Cannot scan this folder");
-  const winPaths = windows || shell === "powershell";
+  const winPaths = windows || shell === "pwsh.exe";
   const found = parseDiscovery(result.stdout, on, winPaths);
   linkParents(found.repos);
   nameRepos(found.repos);

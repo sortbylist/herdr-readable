@@ -198,14 +198,7 @@ export default class DesktopToast extends View {
         const script = join(appHome(), "mods", "desktop-toast", "notify.ps1");
         const hex = toUtf8Hex(JSON.stringify(payload));
         const args = ["-NoProfile", "-NonInteractive", "-Sta", "-File", script, "-PayloadHex", hex];
-        const started = Date.now();
-        let result;
-        try {
-          result = await exec("pwsh.exe", args, { timeout: WAIT_MS });
-        } catch (error) {
-          if (Date.now() - started >= WAIT_MS - 1000) throw error;
-          result = await exec("powershell.exe", args, { timeout: WAIT_MS });
-        }
+        const result = await exec("pwsh.exe", args, { timeout: WAIT_MS });
         const outcome = result.stdout.trim();
         if (result.code !== 0) throw new Error(result.stderr.trim().slice(0, 240) || `exit ${result.code}`);
         if (outcome === "view" || outcome === "view-background") {

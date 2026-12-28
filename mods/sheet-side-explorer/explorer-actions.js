@@ -9,6 +9,6 @@ export async function openInExplorer(path, mode) {
     ], { timeout: 10000 });
     if (result.code !== 0) throw new Error(result.stderr.trim() || "Windows could not open this location.");
   } catch (error) {
-    notify({ title: "Could not open Explorer", body: String(error), level: "error" });
+    notify({ title: "Could not open Explorer", body: String(error?.message ?? error), level: "error" });
   }
 }

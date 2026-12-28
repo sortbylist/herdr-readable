@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { Button, h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { checking, closeOverlay, exec, notify, openOverlay, run, settings, shared, setShared, spaces, window } from "herdr";
+import { closeOverlay, notify, openOverlay, run, settings, shared, setShared, spaces, window } from "herdr";
 
 const MOD = "sheet-tabs-readable";
 const STORE = "t3-actions.actions";
@@ -15,18 +15,6 @@ const ROW_HEIGHT = 30;
 const MENU_HEIGHT = 300;
 const MENU_WIDTH = 250;
 const stopPress = (_event, cx) => cx.stop_propagation();
-let nativeShell = "powershell.exe";
-let shellProbed = false;
-// PowerShell 7 when installed; Windows PowerShell runs commands only with a process-scoped bypass.
-export function warmNativeShell() {
-  if (shellProbed || checking()) return;
-  shellProbed = true;
-  // A probe that fails or is too slow retries on the next Action, instead of pinning
-  // Windows PowerShell 5.1 for the whole session.
-  exec("pwsh.exe", ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "exit 0"], { timeout: 8000 })
-    .then(result => { if (result.code === 0) nativeShell = "pwsh.exe"; else shellProbed = false; },
-      () => { shellProbed = false; });
-}
 
 function runActionSafely(action, source) {
   try {
@@ -63,8 +51,7 @@ function runAction(action, source) {
     return;
   }
   const nativeWindows = !space.machine && !settings().wsl && window()?.platform === "windows";
-  if (nativeWindows) warmNativeShell();
-  const interpreter = nativeWindows ? nativeShell : null;
+  const interpreter = nativeWindows ? "pwsh.exe" : null;
   const override = action.cwd?.trim();
   let folder = override;
   if (!override || !/^(?:\/|\\\\|[A-Za-z]:[/\\])/.test(override)) {
