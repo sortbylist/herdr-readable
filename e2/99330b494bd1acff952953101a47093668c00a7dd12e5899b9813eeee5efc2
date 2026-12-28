@@ -1,0 +1,23 @@
+RECIPE.md
+  s_f2a91e641c62c2::t_180fc1f34195cd 19
+mods/changes-readable/main.js
+  s_f2a91e641c62c2::t_9fce0537d5f104 1001-1002,1098-1116,1119,1122-1124,1146-1158,1205-1207
+  s_f2a91e641c62c2::t_c4e72b0aa29501 1304-1311,1313,1316,1319
+  s_f2a91e641c62c2::t_43ffbd45d28276 604-605,607,1030
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e299330b494bd1acff952953101a47093668c00a7dd12e5899b9813eeee5efc2",
+  "prompts": {},
+  "sessions": {
+    "s_f2a91e641c62c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2bb57-c0a9-71fa-ac6f-20b769f3dae6",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
