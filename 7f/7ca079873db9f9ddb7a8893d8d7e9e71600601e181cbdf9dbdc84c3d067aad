@@ -1,0 +1,41 @@
+tests/popup-views.test.cjs
+  s_f2a91e641c62c2::t_f86f735124e0f8 1-94
+mods/changes-readable/main.js
+  s_f2a91e641c62c2::t_f86f735124e0f8 3,8,27-60,85-86,119-122,131-158,179,183-332,724-725,727-728,735,737-738,1191,1213,1233-1235,1245-1247,1404,1421-1422,1549-1682,1684-1685
+mods/files-explorer/arrow-up-left.svg
+  s_f2a91e641c62c2::t_f86f735124e0f8 1-4
+mods/files-explorer/arrow-down-right.svg
+  s_f2a91e641c62c2::t_f86f735124e0f8 1-4
+layouts/herdr-readable.json
+  s_f2a91e641c62c2::t_f86f735124e0f8 209-214
+mods/changes-readable/image-preview.js
+  s_f2a91e641c62c2::t_f86f735124e0f8 72-76,133,135-137,163-164
+mods/files-explorer/image-preview.js
+  s_f2a91e641c62c2::t_f86f735124e0f8 72-76,133,135-137,163-164
+mods/changes-readable/arrow-down-right.svg
+  s_f2a91e641c62c2::t_f86f735124e0f8 1-4
+mods/files-explorer/main.js
+  s_f2a91e641c62c2::t_f86f735124e0f8 4,7,66-96,102,133-134,139-160,182-248,282,524,529,602-603,610,661,668,670-672,680-683,716,724-859,861-862,887-889
+mods/changes-readable/arrow-up-left.svg
+  s_f2a91e641c62c2::t_f86f735124e0f8 1-4
+RECIPE.md
+  s_f2a91e641c62c2::t_f86f735124e0f8 19
+README.md
+  s_f2a91e641c62c2::t_f86f735124e0f8 44-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f7ca079873db9f9ddb7a8893d8d7e9e71600601e181cbdf9dbdc84c3d067aad",
+  "prompts": {},
+  "sessions": {
+    "s_f2a91e641c62c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2bb57-c0a9-71fa-ac6f-20b769f3dae6",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
