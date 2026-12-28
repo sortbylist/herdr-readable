@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { appHome, closeOverlay, focused, home, notify, openOverlay, pickFolder, run, settings, spaces, window } from "herdr";
+import { appHome, closeOverlay, exec, focused, home, notify, openOverlay, pickFolder, run, settings, spaces, window } from "herdr";
 import { runPowerShell } from "./powershell.js";
 
 export function folderName(folder) {
