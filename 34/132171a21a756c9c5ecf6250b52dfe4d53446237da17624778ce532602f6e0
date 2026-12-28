@@ -1,0 +1,19 @@
+mods/sheet-side-explorer/new-space.js
+  s_df07467460b745::t_b5fca83ac623bf 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "34132171a21a756c9c5ecf6250b52dfe4d53446237da17624778ce532602f6e0",
+  "prompts": {},
+  "sessions": {
+    "s_df07467460b745": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ec4c4871-cab1-4b59-b2fb-8562f571bde0",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
