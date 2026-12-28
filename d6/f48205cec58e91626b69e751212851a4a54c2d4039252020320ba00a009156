@@ -1,0 +1,64 @@
+mods/explorer-menu/actions.js
+  s_df07467460b745::t_eaa6ca864e13dc 9,12-13
+mods/sheet-side-explorer/powershell.js
+  s_df07467460b745::t_2385e1942195a2 3-11
+mods/sheet-side-explorer/explorer-actions.js
+  s_df07467460b745::t_1d06db76836de4 12
+mods/files-explorer/powershell.test.cjs
+  s_df07467460b745::t_815fe867fa90c8 1-56
+mods/sheet-tabs-readable/main.js
+  s_df07467460b745::t_770dd518f0211b 4
+mods/files-explorer/image-preview.js
+  s_df07467460b745::t_e13a44722d2a2d 7
+  s_df07467460b745::t_e4518694c7ef6d 25
+mods/changes-readable/image-preview.js
+  s_df07467460b745::t_538180cc40b2cc 25
+  s_df07467460b745::t_ec7826563b0dc9 7
+mods/files-explorer/path-search.js
+  s_df07467460b745::t_39e4aaa930b625 45
+  s_df07467460b745::t_a10b4f7d2a23c9 2
+mods/sheet-tabs-readable/actions.js
+  s_df07467460b745::t_e57cdefbb22e29 3
+  s_df07467460b745::t_a011ff1266b8ae 54
+mods/files-explorer/main.js
+  s_df07467460b745::t_0362d5ee297b92 108
+  s_df07467460b745::t_8acb24719335cf 360
+  s_df07467460b745::t_d5e5fac5f9acaa 11
+  s_df07467460b745::t_ca4ed9d0c86164 382
+mods/desktop-toast/main.js
+  s_df07467460b745::t_3d89ac1bdc7af5 201
+mods/changes-readable/repo-discovery.js
+  s_df07467460b745::t_3e42958f21d6b3 2
+  s_df07467460b745::t_507cad32f21363 11
+  s_df07467460b745::t_548142a167648f 320,323,325,329,337
+README.md
+  s_df07467460b745::t_b19e15065e3a89 7-27,34,39,48
+  s_df07467460b745::t_354a8afaf7d885 53
+RECIPE.md
+  s_df07467460b745::t_e0ea69aca210cc 32
+  s_df07467460b745::t_40cd0748f04a61 38
+mods/files-explorer/powershell.js
+  s_df07467460b745::t_053b3945a18160 13-28
+  s_df07467460b745::t_f6dcfc195d774b 1-5,7-12
+  s_df07467460b745::t_b833858ae2edf0 6
+mods/changes-readable/powershell.js
+  s_df07467460b745::t_3463975d9a67b1 1-12
+mods/desktop-toast/README.md
+  s_df07467460b745::t_afc9884f6c2928 19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d6f48205cec58e91626b69e751212851a4a54c2d4039252020320ba00a009156",
+  "prompts": {},
+  "sessions": {
+    "s_df07467460b745": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ec4c4871-cab1-4b59-b2fb-8562f571bde0",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
