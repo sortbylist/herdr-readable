@@ -1,10 +1,12 @@
 // A lazy file browser for the active Space's starting folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, Input, InputState, TextView } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, Input, InputState } from "gpui-base";
 import { spaces, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
 import { ContentFind } from "./content-find.js";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
 import { imagePath, ImageViewport, loadImage } from "./image-preview.js";
+import { loadImages, markdownBody } from "./markdown-body.js";
+import { dirname, segments } from "./markdown-images.js";
 import { MAX_DEPTH, RESULT_ROWS, pathHit, pathTree, searchPaths } from "./path-search.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
@@ -99,6 +101,7 @@ export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
     this.imageViewport = new ImageViewport();
+    this.markdownImages = new Map();
     this.handle = cx.focus_handle();
     this.find = new ContentFind(this.handle, cx);
     this.pathInput = InputState.new({ placeholder: "Search files and folders" });
@@ -504,7 +507,11 @@ export default class Files extends View {
           value: truncated ? content + "\n… (file truncated)" : content,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
         this.source = content;
-        if (markdown) this.markdown = { text: content, truncated };
+        if (markdown) {
+          const parts = segments(content, dirname(under(root, path)));
+          this.markdown = { text: content, truncated, parts };
+          loadImages(parts, this.markdownImages, on, cx);
+        }
         this.updateFindTarget();
       } catch (error) {
         if (current()) {
@@ -529,12 +536,14 @@ export default class Files extends View {
 
   fileBody(t) {
     if (this.preview && this.markdown) {
-      const { text, truncated } = this.markdown;
+      const { text, truncated, parts } = this.markdown;
       if (!text) return div().p(12).text_color(t.dim).child("Empty Markdown file");
-      const view = TextView.markdown(`files-markdown-${JSON.stringify([this.on, this.root, this.file])}`, text)
-        .size_full().raw_html(false).selectable(true).scrollable(true);
       return v_flex().flex_1().min_h(0).w_full().p(12)
-        .child(div().flex_1().min_h(0).w_full().child(this.find.highlight(view, text, t)))
+        .child(div().flex_1().min_h(0).w_full().overflow_y_scrollbar()
+          .child(markdownBody(parts, t, {
+            id: `files-markdown-${JSON.stringify([this.on, this.root, this.file])}`,
+            find: this.find,
+          })))
         .when(truncated, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child("Markdown preview truncated")));
     }
     if (this.code) {

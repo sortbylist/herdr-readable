@@ -6,6 +6,8 @@ import { DiffView } from "./diff-view.js";
 import { withInputPaste } from "./input-paste.js";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
 import { imagePath, ImageViewport, loadImage } from "./image-preview.js";
+import { loadImages, markdownBody } from "./markdown-body.js";
+import { dirname, segments } from "./markdown-images.js";
 import * as git from "./git.js";
 import { discover, nativeWindows } from "./repo-discovery.js";
 
@@ -88,6 +90,7 @@ export default class Git extends View {
     this.historyDiffTarget = { select: (range) => this.historyDiff.reveal(range) };
     this.find = new ContentFind(this.handle, cx);
     this.imageViewport = new ImageViewport();
+    this.markdownImages = new Map();
     this.wrap = localStorage.getItem("diff.wrap") !== "false";
     this.historySearch = InputState.new({ placeholder: "Search commits" });
     this.historySearch.on("change", (_event, cx) => {
@@ -420,6 +423,7 @@ export default class Git extends View {
     this.preview = null;
     this.image = null;
     this.imageViewport.reset();
+    this.markdownImages.clear();
     this.setLines([]);
     if (focus && !this.find.open) this.handle.focus();
     this.reloadPreview(cx);
@@ -493,9 +497,12 @@ export default class Git extends View {
       if (result?.code === 0) text = result.stdout;
     }
     if (this.previewToken !== token || this.open !== selection || !this.markdown || key() !== this.spaceKey) return;
+    const content = text === null ? null : text.replace(/\r\n/g, "\n").slice(0, 400000);
     this.preview = text === null || text.includes("\0")
       ? { error: "Cannot preview this Markdown file" }
-      : { text: text.slice(0, 400000), truncated: text.length > 400000 };
+      : { text: content, truncated: text.length > 400000,
+          parts: segments(content, dirname(`${repo.root}/${selection.path}`)) };
+    if (this.preview.parts) loadImages(this.preview.parts, this.markdownImages, repo.on, cx);
     this.updateFindTarget();
     cx.notify();
   }
@@ -1011,13 +1018,14 @@ export default class Git extends View {
     }
     if (markdownPath(selection.path) && this.markdown) {
       if (this.preview?.text) {
-        const text = this.preview.text + (this.preview.truncated ? "\n\n_… (preview truncated)_" : "");
-        const view = TextView.markdown(`git-markdown-${JSON.stringify([selection.key, selection.path])}`, text)
-          .size_full().raw_html(false).selectable(true).scrollable(true)
-          .on_selection_change((content, cx) => {
-            if (content?.text) cx.write_to_clipboard(content.text);
-          });
-        return div().size_full().p(12).child(this.find.highlight(view, this.preview.text, t));
+        const { truncated, parts } = this.preview;
+        return v_flex().size_full().min_h(0).p(12).gap(10).overflow_y_scrollbar()
+          .child(markdownBody(parts, t, {
+            id: `git-markdown-${JSON.stringify([selection.key, selection.path])}`,
+            find: this.find,
+            onSelection: (content, cx) => { if (content?.text) cx.write_to_clipboard(content.text); },
+          }))
+          .when(truncated, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("Markdown preview truncated")));
       }
       return div().p(12).child(readableText("git-markdown-status",
         this.preview?.error ?? (this.preview ? "Empty Markdown file" : "Loading Markdown…"), t, size));
