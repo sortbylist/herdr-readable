@@ -1,0 +1,30 @@
+mods/sheet-side-explorer/spaces.js
+  s_df07467460b745::t_b79935b3984be2 471
+  s_df07467460b745::t_a347c946fc1cf5 466
+mods/sheet-side-explorer/main.js
+  s_df07467460b745::t_c1bf8afe8df470 132
+mods/sheet-side-explorer/new-space.js
+  s_df07467460b745::t_d6364999ae6751 16,30-31,49-50,52,54
+  s_df07467460b745::t_6ca484a99ce35b 48,53,55
+  s_df07467460b745::t_6a82dbb06ef3d4 3,13-15,18-19,22-24,51
+RECIPE.md
+  s_df07467460b745::t_077734001c144d 16
+README.md
+  s_df07467460b745::t_08d76c4e8256e4 59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ff3b2452ea65af530eae123ca6e2255ac4b1ecc7e489f6e6b815431285d55443",
+  "prompts": {},
+  "sessions": {
+    "s_df07467460b745": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ec4c4871-cab1-4b59-b2fb-8562f571bde0",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
