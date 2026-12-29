@@ -49,11 +49,37 @@ function checkpointClaudeSession(input) {
   return null;
 }
 
+// A session started from the tab bar's menu has no --resume and no checkpoint: the
+// launcher that writes the checkpoint is not in the way of a normal launch any more.
+// The Claude Code CLI still knows which session an interactive process runs, and the
+// terminal's foreground process is that Claude Code.
+function claudeAgentSession(address) {
+  let pid;
+  try {
+    pid = JSON.parse(execFileSync("hc.exe", ["get", address, "--json"], {
+      encoding: "utf8", windowsHide: true, timeout: 8000, stdio: ["ignore", "pipe", "ignore"],
+    })).foreground?.pid;
+  } catch {
+    return null;
+  }
+  if (!pid) return null;
+  try {
+    const agents = JSON.parse(execFileSync("claude", ["agents", "--json"], {
+      encoding: "utf8", windowsHide: true, timeout: 8000,
+    }));
+    return agents.find(agent => agent.kind === "interactive" && agent.pid === pid) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function claudeBinding(input) {
-  const session = argument(input.argv ?? [], "--resume") || argument(input.argv ?? [], "--session-id") ||
+  const direct = argument(input.argv ?? [], "--resume") || argument(input.argv ?? [], "--session-id") ||
     checkpointClaudeSession(input);
+  const live = direct ? null : claudeAgentSession(input.address);
+  const session = direct ?? live?.sessionId ?? null;
   if (!uuid.test(session ?? "") || !claudeSessionFile(session)) return { state: "unbound" };
-  return { state: "bound", session, cwd: input.cwd };
+  return { state: "bound", session, cwd: live?.cwd ?? input.cwd };
 }
 
 async function claudeSessions() {
