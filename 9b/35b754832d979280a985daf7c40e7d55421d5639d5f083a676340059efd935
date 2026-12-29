@@ -1,0 +1,24 @@
+mods/agent-session-history/local-history.test.cjs
+  s_df07467460b745::t_0fdf0bbed02ac9 1-31
+mods/agent-session-history/local-history.cjs
+  s_df07467460b745::t_9b1a4fc6b5b430 60
+  s_df07467460b745::t_998fb5bca701e3 52-59,61-75,77,79-80,82
+RECIPE.md
+  s_df07467460b745::t_aa544ea0d586d6 34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9b35b754832d979280a985daf7c40e7d55421d5639d5f083a676340059efd935",
+  "prompts": {},
+  "sessions": {
+    "s_df07467460b745": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ec4c4871-cab1-4b59-b2fb-8562f571bde0",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
