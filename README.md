@@ -56,7 +56,7 @@ macOS 用同一句话，只导入布局和 mod；PowerShell 脚本、更新和�
 
 ## Spaces
 
-点击 **Spaces** 右侧的 `+` 选择起始目录，新 Space 默认取目录名，远端 Space 可填该机器上的绝对路径。Spaces 侧栏、Files、Git、Actions 和 Session History 都以这个目录为范围；右键 **Open in Explorer** 打开它。
+点击 **Spaces** 右侧的 `+` 选择起始目录：弹出系统的文件夹选择器，它会打开在上次用的位置；新 Space 默认取目录名。远端 Space 和 WSL 的路径在本机之外，改为填该机器上的绝对路径。Spaces 侧栏、Files、Git、Actions 和 Session History 都以这个目录为范围；右键 **Open in Explorer** 打开它。
 
 ## Actions
 
