@@ -49,6 +49,8 @@ registerHooks({
       const found = await discover({ cwd: space, on: null, extra: [], force: true });
       assert.equal(found.truncated, false, platform);
       assert.deepEqual(found.repos.map(repo => repo.root.split(/[\\/]/).pop()).sort(), ["repo-a", "repo-b"], platform);
+      // The History heading names the branch the history starts from.
+      assert.deepEqual(found.repos.map(repo => repo.branch).sort(), ["main", "main"], platform);
 
       const huge = join(base, `${platform}-over`);
       fs.mkdirSync(huge);

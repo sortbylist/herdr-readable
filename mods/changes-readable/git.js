@@ -149,16 +149,64 @@ export async function show(repo, spec) {
   return git(repo, ["show", spec]);
 }
 
-export async function log(repo, ref, limit = 60) {
-  // -z separates commits with NUL, so a multi-line body cannot be mistaken for a record.
-  const result = await git(repo, ["log", "--no-color", "--no-show-signature", "-z", `--max-count=${limit}`,
-    "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%cd%x1f%s%x1f%P%x1f%D%x1f%B", "--date=format:%Y-%m-%d %H:%M", ...(ref ? [ref] : [])]);
-  if (result.code !== 0) throw new Error(result.stderr || "git log failed");
-  return result.stdout.split("\0").filter(Boolean).map((record) => {
+// A commit hash, short or full: git resolves it as a revision.
+const HASH = /^[0-9a-f]{4,40}$/i;
+
+const LOG_FORMAT = "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%cd%x1f%s%x1f%P%x1f%D%x1f%B";
+
+// -z separates commits with NUL, so a multi-line body cannot be mistaken for a record.
+function readLog(stdout) {
+  return stdout.split("\0").filter(Boolean).map((record) => {
     const [hash, short, author, authorDate, commitDate, subject, parents, refs, body] = record.split("\x1f");
     return { hash, short, author, authorDate, commitDate, subject, refs, parents: parents ? parents.split(" ").filter(Boolean) : [],
       body: (body ?? "").replace(/\n$/, "") };
   });
+}
+
+// Two searches in one list, newest first: a commit both searches found is one.
+function mergeLogs(first, second, limit) {
+  const seen = new Set(), merged = [];
+  for (const commit of [...first, ...second]) {
+    if (seen.has(commit.hash)) continue;
+    seen.add(commit.hash);
+    merged.push(commit);
+  }
+  merged.sort((a, b) => b.commitDate.localeCompare(a.commitDate));
+  return merged.slice(0, limit);
+}
+
+// One page of a repository's log. `grep` searches the message and the author; a hash is
+// looked up as the revision it names, and falls back to a text search where that hash is
+// unknown. `all` searches every ref.
+export async function log(repo, ref, { limit = 60, skip = 0, grep = null, all = false } = {}) {
+  const base = ["log", "--no-color", "--no-show-signature", "-z"];
+  const format = [LOG_FORMAT, "--date=format:%Y-%m-%d %H:%M"];
+  const search = (extra) => [...base, `--max-count=${limit}`, "--fixed-strings", "--regexp-ignore-case",
+    ...extra, ...(all ? ["--all"] : []), ...format];
+  // A hash names a commit: ask for it directly, and fall back to a text search where this
+  // repository does not know it.
+  if (grep && HASH.test(grep)) {
+    const hit = await git(repo, [...base, "--max-count=1", ...format, grep]);
+    if (hit.code === 0 && hit.stdout.trim()) return readLog(hit.stdout);
+  }
+  if (grep) {
+    // The message and the author are two searches: git reads a --grep and an --author as
+    // "both must match", and one word should find either.
+    const [messages, authors] = await Promise.all([
+      git(repo, search([`--grep=${grep}`])),
+      git(repo, search([`--author=${grep}`])),
+    ]);
+    const failure = [messages, authors].find(result => result.code !== 0);
+    if (failure) throw new Error(failure.stderr || "git log failed");
+    return mergeLogs(readLog(messages.stdout), readLog(authors.stdout), limit);
+  }
+  const args = [...base, `--max-count=${limit}`];
+  if (skip) args.push(`--skip=${skip}`);
+  if (all) args.push("--all");
+  args.push(...format, ...(ref && !all ? [ref] : []));
+  const result = await git(repo, args);
+  if (result.code !== 0) throw new Error(result.stderr || "git log failed");
+  return readLog(result.stdout);
 }
 
 // diff-tree --root uses the empty tree in the repository’s object format.

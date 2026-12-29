@@ -1,5 +1,5 @@
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Popup, Scrollbar, TextView, v_resizable, resizable_panel } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Popup, Scrollbar, TextView, v_resizable, resizable_panel, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { spaces, readTextFile, watchFolder, theme, settings, window, layout, props, pickFolder, layoutOptions, openOverlay, closeOverlay, run, shared, setShared } from "herdr";
 import { ContentFind } from "./content-find.js";
 import { DiffView } from "./diff-view.js";
@@ -22,6 +22,9 @@ const stagedCount = data => data?.staged ?? 0;
 const optionalWorktree = repo => repo?.kind === "linked" && !repo.explicit;
 const stageable = file => file.unstaged && !file.dir && !file.conflict;
 const POLL_MS = 60000, WATCH_LIMIT = 8, STATUS_CONCURRENCY = 2, MAX_DIFF_LINES = 1500;
+// History reads one page per repository: the merged list grows as the user scrolls. The same
+// count caps a search, where it counts matches per repository, not commits looked at.
+const HISTORY_PAGE = 60;
 const shorten = (line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line;
 const commitFileLabel = file => file.previous ? `${file.previous} → ${file.path}` : file.path;
 // Files, changes and commit files open in a popup centered on the Herdr window unless the layout
@@ -114,6 +117,20 @@ function buildTree(files) {
   return root;
 }
 
+// The commits of several repositories in one list, newest first. A commit two
+// repositories share (a linked worktree has its repository's history) is one.
+function mergeCommits(list, extra) {
+  const seen = new Set(list.map(commit => commit.hash));
+  const merged = list.slice();
+  for (const commit of extra) {
+    if (seen.has(commit.hash)) continue;
+    seen.add(commit.hash);
+    merged.push(commit);
+  }
+  merged.sort((a, b) => b.commitDate.localeCompare(a.commitDate));
+  return merged;
+}
+
 export default class Git extends View {
   init(_props, cx) {
     this.overlay = props()?.overlay ?? null;
@@ -157,9 +174,15 @@ export default class Git extends View {
       return;
     }
     this.historySearch = InputState.new({ placeholder: "Search commits" });
+    // The search filters as you type, like the session search does. Each round asks every
+    // repository and walks its history, so a pause in the typing settles it into one round.
     this.historySearch.on("change", (_event, cx) => {
-      this.historyQuery = this.historySearch.value();
-      cx.notify();
+      this.historyQuery = this.historySearch.value().trim();
+      this.searchHistory(cx, 300);
+    });
+    this.historySearch.on("submit", (_event, cx) => {
+      this.historyQuery = this.historySearch.value().trim();
+      this.searchHistory(cx);
     });
     this.filterInput = InputState.new({ placeholder: "Filter repositories" });
     this.filterInput.on("change", (_event, cx) => {
@@ -174,10 +197,11 @@ export default class Git extends View {
     this.input.on("submit", (_event, cx) => this.commit(cx));
     this.input.on("focus", (_event, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_event, cx) => { this.typing = false; this.saveDraft(); cx.notify(); });
+    this.commitScroll = VirtualListScrollHandle.new();
     this.spaceViews = new Map();
     this.reset("", null);
     this.previewRequest = shared(previewShared)?.id ?? null;
-    cx.timer.every(500, cx => this.tick(cx));
+    cx.timer.every(500, cx => { this.tick(cx); this.maybeLoadMore(cx); });
   }
 
   // One popup at a time, over the whole window: the same key replaces the open one.
@@ -303,10 +327,9 @@ export default class Git extends View {
     // The panel may have switched spaces between the click and this task.
     if (key() !== this.spaceKey) return;
     if (request.mode === "history") {
-      // The popup's commit belongs to its repo: historyRepo() must answer with that one before
-      // setMode's loadHistory runs, or that load replaces the commit selected below.
+      // The popup's commit belongs to its repository: the scope drops the filter so that the
+      // repository is in it, and the commit itself names the repository it came from.
       if (this.filter && this.filter !== request.repo.key) this.filter = null;
-      this.rememberedRepo = request.repo.key;
       if (this.mode !== "history") this.setMode("history", cx);
       this.selectCommit(request.commit, cx);
       this.pickCommitFile(request.file, cx);
@@ -349,7 +372,6 @@ export default class Git extends View {
     this.status = saved?.status ?? new Map();
     this.fileCache = new Map();
     this.refCache = new Map();
-    this.rememberedRepo = localStorage.getItem(`git.historyRepo.${space}`) ?? null;
     this.visit = {};
     this.loading = false;
     this.manualRefresh = false;
@@ -358,7 +380,7 @@ export default class Git extends View {
     this.pending = new Set();
     this.due = new Map();
     this.watchers = new Map();
-    this.historyToken = this.commitToken = this.refsToken = null;
+    this.historyToken = this.commitToken = this.refsToken = this.searchToken = null;
     this.open = null;
     this.expandedFolders = saved?.expandedFolders ?? new Map();
     this.expandedRepos = saved?.expandedRepos ?? new Set();
@@ -386,7 +408,9 @@ export default class Git extends View {
     this.missingRoots = [];
     this.truncatedScan = false;
     this.markdown = false;
-    this.history = { commits: [], selected: null, files: null, file: null, tab: "files", branches: null, tags: [], ref: null, loading: false, error: null, at: 0, loadedRef: null };
+    this.history = { commits: [], results: null, searching: false, selected: null, files: null, file: null,
+      tab: "files", branches: null, tags: [], refs: new Map(), back: [], cursors: new Map(), done: new Set(),
+      loading: false, error: null, at: 0, scope: null };
     this.historyDiff.setLines([]);
     this.setLines([]);
     this.find.hide();
@@ -435,7 +459,7 @@ export default class Git extends View {
     for (const repo of watchable) this.watch(repo, cx);
     if (!active || this.busy) return;
     if (this.mode === "history") {
-      if (this.historyRepo() && !this.history.at) this.loadHistory(cx);
+      if (this.historyRepos().length && !this.history.at) this.loadHistory(cx);
       return;
     }
     const target = this.repoFor(this.targetCheck);
@@ -500,14 +524,15 @@ export default class Git extends View {
   }
 
   applyDiscovery(found, cx) {
-    const previous = this.historyRepo()?.key;
+    const previous = this.historyScope();
     const keys = new Set(found.repos.map(repo => repo.key));
     this.repos = found.repos;
     this.aliases = found.aliases;
     this.missingRoots = found.missing;
     this.truncatedScan = found.truncated;
     if (this.filter && !keys.has(this.filter)) this.filter = null;
-    if (this.historyRepo()?.key !== previous) this.clearHistorySelection();
+    if (this.historyScope() !== previous) this.clearHistorySelection();
+    for (const key of this.history.refs.keys()) if (!keys.has(key)) this.history.refs.delete(key);
     for (const state of [this.status, this.expandedRepos, this.expandedFolders]) {
       for (const repoKey of state.keys()) if (!keys.has(repoKey)) state.delete(repoKey);
     }
@@ -603,25 +628,35 @@ export default class Git extends View {
     return this.filter ? this.shownRepos().filter(repo => repo.key === this.filter) : this.shownRepos();
   }
 
-  historyRepo() {
-    const visible = this.visibleRepos();
-    if (this.filter) return visible[0] ?? null;
-    return visible.find(repo => repo.key === this.rememberedRepo) ?? visible[0] ?? null;
+  // The repositories History shows: the filtered one, or every visible one merged.
+  historyRepos() {
+    return this.visibleRepos();
+  }
+
+  // The branch a repository's history starts from; HEAD until one is picked.
+  historyRef(repo) {
+    return this.history.refs.get(repo.key) ?? null;
+  }
+
+  // The scope of the history as one string: a change of scope reloads the list.
+  historyScope() {
+    return JSON.stringify(this.historyRepos().map(repo => [repo.key, this.historyRef(repo) ?? ""]));
   }
 
   clearHistorySelection() {
-    this.historyToken = this.commitToken = this.refsToken = null;
-    Object.assign(this.history, { ref: null, selected: null, files: null, tab: "files", branches: null, tags: [],
-      commits: [], loading: false, error: null, refError: null, at: 0, loadedRef: null });
+    this.historyToken = this.commitToken = this.refsToken = this.searchToken = null;
+    Object.assign(this.history, { selected: null, files: null, tab: "files", branches: null, tags: [],
+      commits: [], results: null, searching: false, loading: false, error: null, refError: null, at: 0, scope: null });
     this.closeHistoryFile();
   }
 
   toggleLinked(cx) {
+    const scope = this.historyScope();
     this.showLinked = !this.showLinked;
     localStorage.setItem(`git.linked.${this.space}`, String(this.showLinked));
     const hidden = repoKey => !this.showLinked && this.hiddenWorktree(this.repoFor(repoKey));
     if (hidden(this.filter)) this.setFilter(null, cx);
-    else if (hidden(this.rememberedRepo)) this.clearHistorySelection();
+    else if (this.historyScope() !== scope) this.clearHistorySelection();
     if (hidden(this.open?.key)) this.closePreview(cx);
     if (hidden(this.target)) this.pickTarget(null, cx);
     this.tick(cx);
@@ -807,23 +842,52 @@ export default class Git extends View {
     cx.notify();
   }
 
+  // One page from every repository in scope, each commit tagged with the repository it came from.
+  async loadHistoryPage(repos, cursors, done, grep = null) {
+    const pages = await Promise.all(repos.map(async (repo) => {
+      const from = cursors.get(repo.key) ?? 0;
+      try {
+        const commits = await git.log(repo, grep ? null : this.historyRef(repo), {
+          limit: HISTORY_PAGE, skip: grep ? 0 : from, grep, all: Boolean(grep) });
+        return { repo, commits: commits.map(commit => ({ ...commit, repoKey: repo.key })), from };
+      } catch (error) {
+        // A repository without a commit yet is not a failure.
+        const text = String(error.message ?? error);
+        return { repo, commits: [], from, error: /does not have any commits yet/.test(text) ? null : text };
+      }
+    }));
+    const fresh = [];
+    let error = null;
+    for (const page of pages) {
+      if (page.error && !error) error = page.error;
+      if (grep) { fresh.push(...page.commits); continue; }
+      cursors.set(page.repo.key, page.from + page.commits.length);
+      if (page.commits.length < HISTORY_PAGE) done.add(page.repo.key); // A short page is the end.
+      fresh.push(...page.commits);
+    }
+    return { commits: fresh, error };
+  }
+
+  // The first page of the history: every repository in scope, merged by date.
   loadHistory(cx, force = false) {
-    const repo = this.historyRepo();
-    if (!repo) return;
+    const repos = this.historyRepos();
+    if (!repos.length) return;
     if (!force && this.history.at && Date.now() - this.history.at < 10000) return;
-    const token = this.historyToken = {}, ref = this.history.ref;
-    const sameRef = this.history.loadedRef === ref;
-    this.history = { ...this.history, commits: sameRef ? this.history.commits : [],
-      loading: true, error: null, at: Date.now(), loadedRef: ref };
+    const token = this.historyToken = {}, scope = this.historyScope();
+    const same = this.history.scope === scope;
+    const cursors = new Map(), done = new Set();
+    this.history = { ...this.history, commits: same ? this.history.commits : [], results: null,
+      searching: false, loading: true, error: null, at: Date.now(), scope, cursors, done };
     cx.spawn(async cx => {
       try {
-        const commits = await git.log(repo, ref);
+        const { commits, error } = await this.loadHistoryPage(repos, cursors, done);
         if (this.historyToken !== token) return;
-        this.history.commits = commits;
+        this.history.commits = mergeCommits([], commits);
+        this.history.error = this.history.commits.length ? null : error;
         // Nothing is picked on load: the list is the whole panel until a commit is clicked, and a
         // refresh keeps the pick (or drops it when that commit left the history).
         const current = this.history.selected?.hash;
-        const next = current ? commits.find((entry) => entry.hash === current) ?? null : null;
+        const next = current ? this.history.commits.find((entry) => entry.hash === current) ?? null : null;
         if (!next) {
           this.commitToken = this.refsToken = null;
           Object.assign(this.history, { selected: null, files: null, branches: null, tags: [] });
@@ -832,6 +896,7 @@ export default class Git extends View {
           this.history.selected = next; // Same commit, fresher body and author data.
           this.loadCommitRefs(cx);
         }
+        if (this.historyQuery) this.searchHistory(cx);
       } catch (error) {
         if (this.historyToken === token) this.history.error = String(error.message ?? error);
       } finally {
@@ -841,8 +906,77 @@ export default class Git extends View {
     });
   }
 
+  // The next page of every repository that still has commits: the list grows as it is read.
+  loadMoreHistory(cx) {
+    if (this.history.loading || this.history.searching) return;
+    const repos = this.historyRepos().filter(repo => !this.history.done.has(repo.key));
+    if (!repos.length) return;
+    const token = this.historyToken = {}, cursors = this.history.cursors, done = this.history.done;
+    this.history.loading = true;
+    cx.spawn(async cx => {
+      try {
+        const { commits, error } = await this.loadHistoryPage(repos, cursors, done);
+        if (this.historyToken !== token) return;
+        this.history.commits = mergeCommits(this.history.commits, commits);
+        if (error && !this.history.commits.length) this.history.error = error;
+      } catch (error) {
+        if (this.historyToken === token) this.history.error = String(error.message ?? error);
+      } finally {
+        if (this.historyToken === token) this.history.loading = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // The commits that match the search, asked of every repository at once. A pause in the
+  // typing settles it into one round; a round overtaken by a newer one is dropped.
+  searchHistory(cx, delay = 0) {
+    const query = this.historyQuery.trim();
+    const token = this.searchToken = {};
+    if (!query) {
+      this.history.results = null;
+      this.history.searching = false;
+      cx.notify();
+      return;
+    }
+    this.history.searching = true;
+    cx.notify();
+    cx.spawn(async cx => {
+      if (delay) await cx.sleep(delay);
+      if (this.searchToken !== token) return;
+      try {
+        const { commits, error } = await this.loadHistoryPage(this.historyRepos(), new Map(), new Set(), query);
+        if (this.searchToken !== token) return;
+        this.history.results = mergeCommits([], commits);
+        this.history.error = this.history.results.length ? null : error;
+      } catch (error) {
+        if (this.searchToken === token) this.history.error = String(error.message ?? error);
+      } finally {
+        if (this.searchToken === token) this.history.searching = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // The commit list is at its end: the next page follows.
+  maybeLoadMore(cx) {
+    if (this.mode !== "history" || this.wasActive === false) return;
+    if (this.history.loading || this.history.searching || this.historyQuery) return;
+    if (!this.historyRepos().some(repo => !this.history.done.has(repo.key))) return;
+    if (!this.historyAtEnd()) return;
+    this.loadMoreHistory(cx);
+  }
+
+  // Whether the commit list is scrolled to its end.
+  historyAtEnd() {
+    const scroll = this.commitScroll;
+    const content = scroll?.content_size().height ?? 0;
+    if (!content) return false;
+    return scroll.offset().y + scroll.viewport_size().height >= content - 1;
+  }
+
   selectCommit(commit, cx) {
-    const repo = this.historyRepo(), cacheKey = repo ? `${repo.key}\n${commit.hash}` : "";
+    const repo = this.repoFor(commit.repoKey), cacheKey = repo ? `${repo.key}\n${commit.hash}` : "";
     this.history.selected = commit;
     this.refsToken = null;
     this.closeHistoryFile();
@@ -874,7 +1008,8 @@ export default class Git extends View {
   }
 
   loadCommitRefs(cx) {
-    const repo = this.historyRepo(), history = this.history, commit = history.selected;
+    const history = this.history, commit = history.selected;
+    const repo = commit ? this.repoFor(commit.repoKey) : null;
     if (this.mode !== "history" || history.tab !== "details" || !repo || !commit || this.refsToken || history.branches) return;
     const cacheKey = `${repo.key}\n${commit.hash}`, cached = this.refCache.get(cacheKey);
     if (cached) { history.branches = cached; history.tags = cached.tags; return; }
@@ -909,7 +1044,7 @@ export default class Git extends View {
   }
 
   pickCommitFile(file, cx) {
-    const commit = this.history.selected, repo = this.historyRepo();
+    const commit = this.history.selected, repo = commit ? this.repoFor(commit.repoKey) : null;
     if (!commit || !repo) return;
     this.closeHistoryFile();
     this.history.file = file;
@@ -931,21 +1066,59 @@ export default class Git extends View {
     cx.notify();
   }
 
+  // A branch starts the history of the repository that owns it. The merged list mixes every
+  // repository by date, so one repository's branch would be invisible in it: the branch shows
+  // that repository alone, like picking it in the filter does.
   setBranchRef(name, cx) {
+    const repoKey = this.history.selected?.repoKey;
+    if (!repoKey) return;
+    // What the branch pick replaces: the scope, and where every repository started.
+    this.history.back.push({ filter: this.filter, refs: new Map(this.history.refs) });
+    this.history.refs.set(repoKey, name);
     this.clearHistorySelection();
-    this.history.ref = name;
-    this.loadHistory(cx, true);
+    this.filter = repoKey;
+    this.filterOpen = false;
+    this.expandedRepos.add(repoKey);
+    if (this.open && this.open.key !== repoKey) this.closePreview(cx);
+    if (this.mode === "history") this.loadHistory(cx, true);
     cx.notify();
+  }
+
+  // Back to the scope the last branch pick replaced.
+  backBranchRef(cx) {
+    const state = this.history.back.pop();
+    if (!state) return;
+    this.filter = state.filter;
+    this.history.refs = state.refs;
+    this.filterOpen = false;
+    this.clearHistorySelection();
+    if (this.mode === "history") this.loadHistory(cx, true);
+    cx.notify();
+  }
+
+  // What the back button returns to.
+  backScopeName() {
+    const state = this.history.back.at(-1);
+    if (!state) return null;
+    if (!state.filter) return "All repositories";
+    const repo = this.repoFor(state.filter);
+    const branch = state.refs.get(state.filter)?.replace(/^refs\/(heads|remotes)\//, "") ?? repo?.branch ?? "HEAD";
+    return `${repo?.name ?? "the repository"} · ${branch}`;
   }
 
   setFilter(repoKey, cx) {
     if (repoKey !== this.filter) this.clearHistorySelection();
     this.filter = repoKey;
     this.filterOpen = false;
+    // A scope picked here is a new start: the back button undoes a branch pick, not this.
+    this.history.back = [];
+    // A branch belongs to the repository it was picked in: any other repository starts
+    // from its own branch again, so the merged list never hides a branch of its own.
+    const keep = repoKey ? this.history.refs.get(repoKey) : null;
+    this.history.refs.clear();
+    if (keep) this.history.refs.set(repoKey, keep);
     if (repoKey) {
       this.expandedRepos.add(repoKey);
-      this.rememberedRepo = repoKey;
-      localStorage.setItem(`git.historyRepo.${this.space}`, repoKey);
     }
     if (this.open && repoKey && this.open.key !== repoKey) this.closePreview(cx);
     if (this.mode === "history") this.loadHistory(cx, true);
@@ -1268,24 +1441,13 @@ export default class Git extends View {
   }
 
   historyBody(t, cx) {
-    const history = this.history, repo = this.historyRepo();
-    if (!repo) return div().p(10).child(readableText("git-history-no-repo", "No Git repository", t, 13, t.dim));
-    const query = this.historyQuery.trim().toLowerCase();
-    const matches = history.commits.filter((commit) => !query
-      || commit.subject.toLowerCase().includes(query) || commit.body.toLowerCase().includes(query) || commit.short.includes(query)
-      || commit.hash.includes(query) || (commit.author ?? "").toLowerCase().includes(query));
+    const history = this.history, repos = this.historyRepos();
+    if (!repos.length) return div().p(10).child(readableText("git-history-no-repo", "No Git repository", t, 13, t.dim));
+    const query = this.historyQuery;
+    const rows = query ? (history.results ?? []) : history.commits;
+    const merged = repos.length > 1;
     const selectedVisible = Boolean(history.selected) && (!query
-      || matches.some((commit) => commit.hash === history.selected.hash));
-    const rows = matches.map((commit) => {
-      const selected = history.selected?.hash === commit.hash;
-      return h_flex().id(`git-commit-${commit.hash}`).h(26).flex_none().px(8).gap(8).items_center().rounded(6)
-        .cursor_pointer().tooltip(`${commit.short} · ${commit.author} · ${commit.authorDate}`
-          + (commit.commitDate !== commit.authorDate ? ` · committed ${commit.commitDate}` : ""))
-        .when(selected, (row) => row.bg(t.selected)).hover((style) => style.bg(t.hover))
-        .on_click((_event, cx) => this.selectCommit(commit, cx))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(commit.short))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).child(commit.subject));
-    });
+      || rows.some((commit) => commit.hash === history.selected.hash));
     const branches = history.branches, files = history.files, detailRows = [];
     if (selectedVisible && !history.file && history.tab === "details") {
       const selected = history.selected;
@@ -1295,7 +1457,11 @@ export default class Git extends View {
       detailRows.push(div().flex_none().px(12).pt(4)
         .child(readableText(`git-commit-meta-${selected.hash}`,
           `${selected.author} · ${selected.authorDate}${selected.commitDate !== selected.authorDate
-            ? ` · committed ${selected.commitDate}` : ""} · ${selected.short}`, t, 11)));
+            ? ` · committed ${selected.commitDate}` : ""} · ${selected.short}`
+          // With many repositories in one list, the branches below belong to one of them:
+          // say which.
+          + (merged && this.repoFor(selected.repoKey)?.name
+            ? ` · ${this.repoFor(selected.repoKey).name}` : ""), t, 11)));
       if (rest) detailRows.push(div().flex_none().px(12).pt(6)
         .child(readableText(`git-commit-body-${selected.hash}`, rest, t, 12)));
       if (history.error) detailRows.push(div().flex_none().px(12).pt(8)
@@ -1320,28 +1486,52 @@ export default class Git extends View {
       }
     }
     const size = settings().font_size;
+    // A virtual list: the merged history of many repositories runs to thousands of rows.
     const list = div().flex_1().min_h(0).relative()
-      .child(v_flex().id("git-commit-list").absolute().inset_0().overflow_y_scroll().p(6).children(rows)
-        .when(!rows.length, (el) => el.child(div().p(8)
-          .child(readableText("git-history-empty",
-            history.error ?? (history.loading ? "Loading commits…" : query ? "No commits match" : "No commits"), t, 13, t.dim)))))
-      .child(Scrollbar.vertical("git-commit-list").absolute().inset_0());
-    const heading = [
-      div().flex_none().px(8).py(4).text_size(11).text_color(t.muted)
-        .child(readableText("git-history-repo",
-          `${repo.name} · ${history.ref?.replace(/^refs\/(heads|remotes)\//, "") ?? "HEAD"}${history.loading ? " · loading…" : ""}`, t, 11)),
-      withInputPaste("git-commit-search-paste", this, this.historySearch,
+      .child(v_virtual_list("git-commit-list", rows.length, 26,
+        (index) => rows[index].hash,
+        (range) => rows.slice(range.start, range.end).map((commit) => this.commitRow(commit, t, merged)))
+        .size_full()
+        .track_scroll(this.commitScroll)
+        .on_item_click((key, cx) => {
+          const commit = rows.find(entry => entry.hash === key);
+          if (commit) this.selectCommit(commit, cx);
+        })
+        .on_scroll_wheel((_event, cx) => this.maybeLoadMore(cx)))
+      .child(Scrollbar.vertical("git-commit-list").absolute().inset_0())
+      .when(!rows.length, (el) => el.child(div().absolute().inset_0().p(8)
+        .child(readableText("git-history-empty",
+          history.error ?? (history.searching ? "Searching commits…" : history.loading ? "Loading commits…"
+            : query ? "No commits match" : "No commits"), t, 13, t.dim))));
+    // One repository: its name and the branch the history starts from. Many: the scope.
+    const picked = !merged ? this.historyRef(repos[0]) : null;
+    const branch = picked?.replace(/^refs\/(heads|remotes)\//, "") ?? repos[0].branch ?? "HEAD";
+    const label = merged ? `All repositories · ${repos.length}` : `${repos[0].name} · ${branch}`;
+    const state = history.loading ? " · loading…" : history.searching ? " · searching…" : "";
+    const heading = v_flex().flex_none()
+      .child(h_flex().flex_none().px(8).py(4).gap(2).items_center().text_size(11).text_color(t.muted)
+        // w_auto: the label takes only its own width, so the arrow stays behind the branch.
+        .child(readableText("git-history-repo", label, t, 11).w_auto().flex_none())
+        // The arrow undoes the last branch pick, scope and all: it sits right behind the name.
+        .when(this.history.back.length, (el) => el.child(
+          div().id("git-history-back").flex_none().cursor_pointer().rounded(3)
+            .hover((style) => style.bg(t.hover))
+            .accessibility_label(`Back to ${this.backScopeName() ?? "the previous scope"}`)
+            .tooltip(`Back to ${this.backScopeName() ?? "the previous scope"}`)
+            .on_click((_event, cx) => this.backBranchRef(cx))
+            .child(svg("mods/changes-readable/arrow-back.svg").size(12))))
+        .when(state, (el) => el.child(readableText("git-history-state", state, t, 11).w_auto().flex_none())))
+      .child(withInputPaste("git-commit-search-paste", this, this.historySearch,
         div().id("git-commit-search").h(28).flex_none().mx(6).mb(4).px(9).flex().items_center().rounded(7)
           .bg(t.hover).hover((style) => style.bg(t.selected)).cursor_text()
           .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-          .child(Input.new(this.historySearch).h_full().text_size(12).text_color(t.foreground)), t, "top_left"),
-    ];
+          .child(Input.new(this.historySearch).h_full().text_size(12).text_color(t.foreground)), t, "top_left"));
     // Nothing picked: the list is the whole panel, and closing a commit drops the split with it.
     if (!selectedVisible) return v_flex().flex_1().min_h(0).w_full().overflow_hidden()
-      .children(heading).child(list);
+      .child(heading).child(list);
     return v_resizable("git-history-split").flex_1().min_h(0).w_full()
       .child(resizable_panel().size(200).size_range(44)
-        .child(v_flex().size_full().min_h(0).overflow_hidden().children(heading).child(list)))
+        .child(v_flex().size_full().min_h(0).overflow_hidden().child(heading).child(list)))
       .child(resizable_panel().size_range(64)
         .child(v_flex().size_full().min_h(0).overflow_hidden()
           .when(Boolean(history.file), (el) => el.child(this.commitFileToolbar(t, cx)))
@@ -1359,9 +1549,25 @@ export default class Git extends View {
               .child(Scrollbar.vertical("git-commit-detail").absolute().inset_0()))
             .when(selectedVisible && Boolean(history.file), (el) => el
               .child(this.historyDiff.rows.length
-                ? this.historyDiff.render(`git-commit-diff-${JSON.stringify([repo.key, history.selected.hash, history.file.path, this.wrap])}`,
+                ? this.historyDiff.render(`git-commit-diff-${JSON.stringify([history.selected.repoKey, history.selected.hash, history.file.path, this.wrap])}`,
                   this.find, t, size, this.wrap)
                 : div().p(12).child(readableText("git-commit-diff-loading", "Loading diff…", t, size)))))));
+  }
+
+  // One commit of the list: the row carries no handler, the list's own click picks it.
+  commitRow(commit, t, merged) {
+    const selected = this.history.selected?.hash === commit.hash;
+    return h_flex().id(`git-commit-${commit.hash}`).h(26).flex_none().px(8).gap(8).items_center().rounded(6)
+      .cursor_pointer().tooltip(`${commit.short} · ${commit.author} · ${commit.authorDate}`
+        + (commit.commitDate !== commit.authorDate ? ` · committed ${commit.commitDate}` : ""))
+      .when(selected, (row) => row.bg(t.selected)).hover((style) => style.bg(t.hover))
+      .when(merged, (row) => row.child(div().flex_none().text_size(10).text_color(t.dim)
+        .child(this.repoFor(commit.repoKey)?.name ?? "")))
+      // A fixed-width hash: in a proportional font the digits and letters differ in width, so
+      // every row would start its message at a different place.
+      .child(div().flex_none().font_family(settings().font_family ?? "JetBrains Mono")
+        .text_size(11).text_color(t.dim).child(commit.short))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).child(commit.subject));
   }
 
   commitTabs(t, cx) {
@@ -1401,7 +1607,7 @@ export default class Git extends View {
     const color = file.letter === "A" ? t.ansi2 : file.letter === "D" || file.letter === "U" ? t.ansi1 : t.blocked;
     return h_flex().id(`git-commit-file-${file.path}`).h(24).flex_none().pl(20).pr(8).gap(6).items_center().rounded(5)
       .cursor_pointer().tooltip(label).hover((style) => style.bg(t.hover))
-      .on_click((_event, cx) => this.openCommitPreview(this.historyRepo(), this.history.selected, file, cx))
+      .on_click((_event, cx) => this.openCommitPreview(this.repoFor(this.history.selected?.repoKey), this.history.selected, file, cx))
       .child(div().w(12).flex_none().text_size(11).text_color(color).child(file.letter))
       .child(div().flex_1().min_w(0).truncate().text_size(11).child(label));
   }
@@ -1419,7 +1625,7 @@ export default class Git extends View {
       .child(div().flex_1().min_w(0).overflow_hidden().tooltip(label)
         .child(readableText("git-history-path", label, t, 11).truncate()))
       .child(action("git-commit-open-popup", "changes-readable/arrow-up-left", "Open in a popup", false, t,
-        (_event, cx) => this.openCommitPreview(this.historyRepo(), this.history.selected, this.history.file, cx, true)))
+        (_event, cx) => this.openCommitPreview(this.repoFor(this.history.selected?.repoKey), this.history.selected, this.history.file, cx, true)))
       .child(action("git-commit-find", "workspace-chrome/search",
         this.find.open ? "Close find (Esc)" : "Find in diff (Ctrl+F)", this.find.open, t,
         (_event, cx) => this.find.toggle(cx)))

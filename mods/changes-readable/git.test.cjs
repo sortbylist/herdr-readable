@@ -48,6 +48,23 @@ registerHooks({
       const topic = (await git.branchesContaining(repo, entries[1].hash)).local.find(branch => branch.name === "topic");
       assert.deepEqual((await git.log(repo, topic.ref)).map(entry => entry.hash), [entries[1].hash]);
       assert.match(entries[1].body, /Searchable body/);
+      // What the merged history panel asks of a repository: a page, the next page, a search
+      // over every ref, and a commit named by its hash.
+      assert.deepEqual((await git.log(repo, null, { limit: 1 })).map(entry => entry.hash), [entries[0].hash]);
+      assert.deepEqual((await git.log(repo, null, { limit: 1, skip: 1 })).map(entry => entry.hash), [entries[1].hash]);
+      assert.deepEqual((await git.log(repo, null, { grep: "searchable" })).map(entry => entry.hash), [entries[1].hash]);
+      assert.deepEqual((await git.log(repo, null, { grep: "history test" })).map(entry => entry.hash),
+        entries.map(entry => entry.hash)); // Both commits are by that author.
+      assert.deepEqual((await git.log(repo, null, { grep: entries[0].short })).map(entry => entry.hash), [entries[0].hash]);
+      assert.deepEqual(await git.log(repo, null, { grep: "nothing matches this" }), []);
+      // Every ref: a commit HEAD does not have is found all the same.
+      run("checkout", "-q", "-b", "side");
+      fs.writeFileSync(join(root, "side.txt"), "side\n");
+      commit("Side branch commit");
+      run("checkout", "-q", "main");
+      const side = (await git.log(repo, "refs/heads/side"))[0];
+      assert.equal((await git.log(repo, null)).some(entry => entry.hash === side.hash), false);
+      assert.equal((await git.log(repo, null, { all: true })).some(entry => entry.hash === side.hash), true);
       for (const [i, entry] of entries.entries()) {
         assert.equal((await git.commitFiles(repo, entry)).length, 2);
         const { stdout } = await git.commitFileDiff(repo, entry, "a[1].txt");
@@ -72,7 +89,7 @@ registerHooks({
       run("mv", "--", "a1.txt", "renamed1.txt");
       fs.appendFileSync(join(root, "renamed[1].txt"), "rename-edit\n");
       commit("Rename two files");
-      const [renameCommit] = await git.log(repo, null, 1);
+      const [renameCommit] = await git.log(repo, null, { limit: 1 });
       const renamed = await git.commitFiles(repo, renameCommit);
       assert.deepEqual(renamed, [
         { path: "renamed1.txt", letter: "R", previous: "a1.txt" },
@@ -109,7 +126,7 @@ registerHooks({
     assert.equal(git.revisionChanged({ branch: "(detached)", head: "a" }, { branch: "HEAD", head: "a" }), false);
     assert.equal(git.revisionChanged({ branch: "(detached)", head: "a" }, { branch: "main", head: "a" }), true);
     assert.equal(git.revisionChanged(null, { branch: "main", head: "a" }), false);
-    console.log("git history: ok (SHA-1, SHA-256, literal filenames, combined diff, revision guard)");
+    console.log("git history: ok (SHA-1, SHA-256, literal filenames, combined diff, revision guard, paging, search)");
   } finally {
     try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
     catch { console.warn("left behind:", base); } // A closed git process can still hold the folder on Windows.
