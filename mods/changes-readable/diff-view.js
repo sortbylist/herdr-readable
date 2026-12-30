@@ -1,5 +1,5 @@
 import { div } from "gpui-kit";
-import { Scrollbar, ScrollHandle, TextView, v_flex } from "gpui-base";
+import { ScrollHandle, TextView, v_flex } from "gpui-base";
 
 const rowHeight = size => Math.ceil(size * 1.8);
 const charWidth = size => size * 0.64;
@@ -127,15 +127,16 @@ export class DiffView {
     const height = rowHeight(size);
     const gutter = Math.ceil(this.gutterChars * charWidth(size)) + 2;
     const width = Math.ceil(this.longest * charWidth(size)) + gutter + 32;
-    const rows = v_flex().id(id).size_full().overflow_y_scroll().track_scroll(this.vertical)
-      .when(!wrap, el => el.min_w(width))
-      .children(this.rows.map((row, index) => this.renderRow(row, index, `${id}-${index}`, find, t, height, gutter, wrap)));
+    const rows = v_flex().id(id).size_full().min_w(0).min_h(0).track_scroll(this.vertical)
+      .when(wrap, el => el.overflow_y_scrollbar())
+      .when(!wrap, el => el.overflow_scrollbar().mode("always"))
+      .children(this.rows.map((row, index) => this.renderRow(row, index, `${id}-${index}`, find, t, height, gutter, wrap)
+        .when(!wrap, el => el.min_w(width))));
     return div().id(`${id}-view`).size_full().relative().key_context("ReadableDiff")
       .on_mouse_down("left", event => {
         if (!event.modifiers.shift) this.selectedRows.clear();
       })
       .on_action(copyAction, (_event, cx) => this.copy(cx))
-      .child(wrap ? rows : div().id(`${id}-horizontal`).size_full().overflow_x_scrollbar().child(rows))
-      .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0());
+      .child(rows);
   }
 }

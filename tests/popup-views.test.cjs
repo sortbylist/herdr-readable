@@ -18,6 +18,10 @@ for (const name of mods) {
 }
 
 const git = fs.readFileSync(join(root, "mods", "changes-readable", "main.js"), "utf8");
+const diff = fs.readFileSync(join(root, "mods", "changes-readable", "diff-view.js"), "utf8");
+assert.match(diff, /when\(wrap, el => el\.overflow_y_scrollbar\(\)\)/);
+assert.match(diff, /when\(!wrap, el => el\.overflow_scrollbar\(\)\.mode\("always"\)\)/);
+assert.match(diff, /this\.renderRow\([^\n]+\)\s*\.when\(!wrap, el => el\.min_w\(width\)\)/);
 assert.doesNotMatch(git, /this\.openCommitPreview\(repo,/, "changes-readable: a History file row must not pass an undefined repo");
 assert.match(git, /openCommitPreview\(this\.historyRepo\(\)/, "changes-readable: a History file row resolves its repo");
 assert.match(git, /commit-open-popup[\s\S]{0,400}?cx, true\)/, "changes-readable: a History ↖ opens a popup");
