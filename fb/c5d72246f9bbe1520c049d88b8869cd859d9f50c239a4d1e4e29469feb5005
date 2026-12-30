@@ -1,0 +1,19 @@
+tests/popup-views.test.cjs
+  s_7b3e23e297f8c3::t_171fa9557f9619 21-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fbc5d72246f9bbe1520c049d88b8869cd859d9f50c239a4d1e4e29469feb5005",
+  "prompts": {},
+  "sessions": {
+    "s_7b3e23e297f8c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c159-344f-79b1-a166-2abcb0a9055d",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
