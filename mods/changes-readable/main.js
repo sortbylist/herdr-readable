@@ -377,6 +377,7 @@ export default class Git extends View {
     this.refreshAgain = false;
     this.discoverAt = 0;
     this.pending = new Set();
+    this.rechecking = new Map();
     this.due = new Map();
     this.watchers = new Map();
     this.historyToken = this.commitToken = this.refsToken = this.searchToken = null;
@@ -447,8 +448,7 @@ export default class Git extends View {
     }
     const now = Date.now();
     if (active && now >= this.discoverAt) this.refresh(cx);
-    const eligible = this.visibleRepos().filter(repo => this.expandedRepos.has(repo.key)
-      && (repo.kind !== "submodule" || !repo.parent || this.filter === repo.key || this.expandedRepos.has(repo.parent)));
+    const eligible = this.eligibleRepos();
     const watchable = active && this.mode === "changes" ? eligible.filter(repo => !repo.on).slice(0, WATCH_LIMIT) : [];
     for (const [repoKey, watch] of this.watchers) {
       if (watchable.some(repo => repo.key === repoKey)) continue;
@@ -477,7 +477,12 @@ export default class Git extends View {
       this.manualRefresh = false;
       return;
     }
-    if (force) this.manualRefresh = true;
+    if (force) {
+      this.manualRefresh = true;
+      if (this.mode === "changes") {
+        for (const repo of this.eligibleRepos()) this.rechecking.set(repo.key, "waiting");
+      }
+    }
     if (this.loading) {
       if (force) this.refreshAgain = true;
       return;
@@ -532,7 +537,7 @@ export default class Git extends View {
     if (this.filter && !keys.has(this.filter)) this.filter = null;
     if (this.historyScope() !== previous) this.clearHistorySelection();
     for (const key of this.history.refs.keys()) if (!keys.has(key)) this.history.refs.delete(key);
-    for (const state of [this.status, this.expandedRepos, this.expandedFolders]) {
+    for (const state of [this.status, this.expandedRepos, this.expandedFolders, this.rechecking]) {
       for (const repoKey of state.keys()) if (!keys.has(repoKey)) state.delete(repoKey);
     }
     if (this.open && !keys.has(this.open.key)) this.closePreview(cx);
@@ -549,6 +554,7 @@ export default class Git extends View {
     const visit = this.visit;
     const current = () => this.visit === visit && key() === this.spaceKey && this.repoFor(repo.key)?.root === repo.root;
     this.pending.add(repo.key);
+    if (this.rechecking.has(repo.key)) this.rechecking.set(repo.key, "scanning");
     this.due.set(repo.key, Date.now() + POLL_MS);
     const root = repo.root.replace(/\/$/, "") + "/", windows = nativeWindows(repo.on);
     const norm = path => windows ? path.toLowerCase() : path;
@@ -569,6 +575,7 @@ export default class Git extends View {
       } finally {
         if (this.visit === visit) {
           this.pending.delete(repo.key);
+          if (this.rechecking.get(repo.key) === "scanning") this.rechecking.delete(repo.key);
           this.tick(cx);
           cx.notify();
         }
@@ -586,7 +593,10 @@ export default class Git extends View {
           watch.pending = watchFolder(repo.root);
           const paths = await watch.pending;
           if (this.watchers.get(repo.key) !== watch) break;
-          if (paths.length) this.due.set(repo.key, Math.min(this.due.get(repo.key) ?? Infinity, Date.now() + 2000));
+          if (paths.length) {
+            const soon = Date.now() + 2000;
+            if ((this.due.get(repo.key) ?? 0) > soon) this.due.set(repo.key, soon);
+          }
         } catch {
           await cx.sleep(POLL_MS);
         }
@@ -625,6 +635,11 @@ export default class Git extends View {
 
   visibleRepos() {
     return this.filter ? this.shownRepos().filter(repo => repo.key === this.filter) : this.shownRepos();
+  }
+
+  eligibleRepos() {
+    return this.visibleRepos().filter(repo => this.expandedRepos.has(repo.key)
+      && (repo.kind !== "submodule" || !repo.parent || this.filter === repo.key || this.expandedRepos.has(repo.parent)));
   }
 
   // The repositories History shows: the filtered one, or every visible one merged.
@@ -815,12 +830,19 @@ export default class Git extends View {
   }
 
   setGroupsExpanded(expand, cx) {
+    const now = Date.now();
     for (const repo of this.visibleRepos()) {
       if (expand) this.expandedFolders.delete(repo.key);
       if (expand && (repo.kind !== "submodule" || !repo.parent || this.filter === repo.key)) {
+        const wasClosed = !this.expandedRepos.has(repo.key);
         this.expandedRepos.add(repo.key);
+        if (wasClosed) {
+          if (this.pending.has(repo.key)) this.rechecking.set(repo.key, "scanning");
+          else if (now >= (this.due.get(repo.key) ?? 0)) this.rechecking.set(repo.key, "waiting");
+        }
       } else {
         this.expandedRepos.delete(repo.key);
+        this.rechecking.delete(repo.key);
       }
     }
     this.tick(cx);
@@ -1244,13 +1266,25 @@ export default class Git extends View {
   repoHeader(repo, indent, t, cx) {
     const data = this.status.get(repo.key), files = data?.files ?? [];
     const closed = !this.expandedRepos.has(repo.key), staged = stagedCount(data);
+    const rechecking = this.rechecking.has(repo.key);
     const canStage = !closed && !data?.limited && files.some(stageable);
     return h_flex().id(`git-repo-${repo.key}`).h(30).flex_none().pl(6 + indent).pr(6).gap(6).items_center().rounded(6)
       .cursor_pointer().tooltip(repo.root).accessibility_label(`${closed ? "Expand" : "Collapse"} ${repo.name}`)
       .hover(style => style.bg(t.hover)).on_click((_event, cx) => {
-        if (!this.expandedRepos.delete(repo.key)) {
+        if (this.expandedRepos.delete(repo.key)) {
+          this.rechecking.delete(repo.key);
+        } else {
+          const now = Date.now();
           this.expandedRepos.add(repo.key);
           this.due.delete(repo.key);
+          this.rechecking.set(repo.key, "waiting");
+          if (repo.kind !== "submodule") {
+            for (const sub of this.repos) {
+              if (sub.kind !== "submodule" || sub.parent !== repo.key || !this.expandedRepos.has(sub.key)) continue;
+              if (this.pending.has(sub.key)) this.rechecking.set(sub.key, "scanning");
+              else if (now >= (this.due.get(sub.key) ?? 0)) this.rechecking.set(sub.key, "waiting");
+            }
+          }
         }
         this.tick(cx);
         cx.notify();
@@ -1266,7 +1300,7 @@ export default class Git extends View {
       .child(div().min_w(0).truncate().font_medium().child(repo.name))
       .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(data?.branch ?? repo.branch))
       .child(div().flex_1())
-      .when(!closed && Boolean(data && !data.error), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
+      .when(!closed && !rechecking && Boolean(data && !data.error), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
         .child(String(data.total))))
       .when(canStage,
         el => el.child(action(`git-stage-all-${repo.key}`, "workspace-chrome/plus", "Stage files in this worktree", false, t,
@@ -1286,10 +1320,13 @@ export default class Git extends View {
 
   repoBody(repo, indent, t, cx) {
     const rows = [], data = this.status.get(repo.key), files = data?.files ?? [];
+    const rechecking = this.rechecking.has(repo.key);
     if (!files.length || data?.limited) {
-      const label = data?.error ?? (data?.limited ? "Showing the first 1,000 changes" : data ? "No uncommitted changes" : "Checking changes…");
+      const label = !files.length && rechecking
+        ? "Checking changes…"
+        : data?.error ?? (data?.limited ? "Showing the first 1,000 changes" : data ? "No uncommitted changes" : "Checking changes…");
       rows.push(div().flex_none().px(24 + indent).py(4).tooltip(label)
-        .child(readableText(`git-repo-status-${repo.key}`, label, t, 11, data?.error ? t.ansi1 : t.dim)));
+        .child(readableText(`git-repo-status-${repo.key}`, label, t, 11, !rechecking && data?.error ? t.ansi1 : t.dim)));
     }
     const stack = data?.tree ? [{ folder: data.tree, depth: -1 }] : [];
     while (stack.length) {
