@@ -1,0 +1,20 @@
+mods/changes-readable/main.js
+  s_7b3e23e297f8c3::t_063bab4224bcb0 1418-1420,1427-1428
+  s_7b3e23e297f8c3::t_0329e480973f6e 2,10,146,771-777,779,783
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "09870b5c4801c6ce9ec27bd3de1e18e2d5a82eeb6044ece062b1d58ddbc048cd",
+  "prompts": {},
+  "sessions": {
+    "s_7b3e23e297f8c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c159-344f-79b1-a166-2abcb0a9055d",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
