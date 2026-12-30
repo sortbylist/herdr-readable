@@ -3,6 +3,7 @@
 // them may claim a session that is not there.
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
+const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const script = join(__dirname, "local-history.cjs");
@@ -29,3 +30,33 @@ assert.deepEqual(lookup({
 }), { state: "unbound" });
 
 console.log("local-history: a terminal with no session to claim is left unbound");
+
+if (process.platform === "win32") {
+  const root = mkdtempSync(join(__dirname, ".herdr-pi-"));
+  try {
+    const bin = join(root, "bin");
+    const install = join(root, "install");
+    const pkg = join(install, "releases", "1.12.0", "node_modules", "@earendil-works", "pi-coding-agent");
+    mkdirSync(bin);
+    mkdirSync(join(pkg, "dist", "core"), { recursive: true });
+    writeFileSync(join(bin, "pi.cmd"), "");
+    writeFileSync(join(bin, "pi-launcher.js"), "");
+    writeFileSync(join(install, "current-version"), "1.12.0\n");
+    writeFileSync(join(pkg, "package.json"), '{"type":"module"}');
+    writeFileSync(join(pkg, "dist", "core", "session-manager.js"), `
+      export class SessionManager {
+        static listAll() {
+          return [{ id: "managed", created: new Date(0), modified: new Date(0) }];
+        }
+      }
+    `);
+    const result = spawnSync(process.execPath, [script, "pi"], {
+      encoding: "utf8", timeout: 30000, windowsHide: true,
+      env: { ...process.env, PATH: `${bin};${join(process.env.SystemRoot, "System32")}` },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).sessions[0].id, "managed");
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+}

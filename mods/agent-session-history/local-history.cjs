@@ -99,8 +99,17 @@ async function piSessions(folder) {
   const paths = execFileSync("where.exe", ["$PATH:pi"], { encoding: "utf8", windowsHide: true, timeout: 2500 });
   const directories = new Set(paths.trim().split(/\r?\n/).map(dirname));
   for (const directory of directories) {
+    let modules = join(directory, "node_modules");
+    if (existsSync(join(directory, "pi-launcher.js"))) {
+      const install = join(dirname(directory), "install");
+      const version = readFileSync(join(install, "current-version"), "utf8").trim();
+      if (!/^[0-9A-Za-z._+-]+$/.test(version) || version === "." || version === "..") {
+        throw new Error("Invalid managed Pi version");
+      }
+      modules = join(install, "releases", version, "node_modules");
+    }
     for (const name of ["@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"]) {
-      const manifest = join(directory, "node_modules", name, "package.json");
+      const manifest = join(modules, name, "package.json");
       if (!existsSync(manifest)) continue;
       const sessionManager = join(dirname(manifest), "dist/core/session-manager.js");
       const entry = existsSync(sessionManager) ? sessionManager : join(dirname(manifest), require(manifest).main);
