@@ -18,6 +18,8 @@ for (const name of mods) {
 }
 
 const git = fs.readFileSync(join(root, "mods", "changes-readable", "main.js"), "utf8");
+assert.match(git, /markdownFindTarget\(preview, this\.markdownScroll\)/);
+assert.match(git, /markdownBody\(blocks \?\? parts, t,[\s\S]*?\.track_scroll\(this\.markdownScroll\)/);
 const diff = fs.readFileSync(join(root, "mods", "changes-readable", "diff-view.js"), "utf8");
 assert.match(diff, /when\(wrap, el => el\.overflow_y_scrollbar\(\)\)/);
 assert.match(diff, /when\(!wrap, el => el\.overflow_scrollbar\(\)\.mode\("always"\)\)/);

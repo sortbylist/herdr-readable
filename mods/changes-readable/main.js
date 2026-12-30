@@ -1,5 +1,5 @@
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Popup, Scrollbar, TextView, v_resizable, resizable_panel, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Popup, Scrollbar, ScrollHandle, TextView, v_resizable, resizable_panel, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { spaces, readTextFile, watchFolder, theme, settings, window, layout, props, pickFolder, layoutOptions, openOverlay, closeOverlay, run, shared, setShared } from "herdr";
 import { ContentFind } from "./content-find.js";
 import { DiffView } from "./diff-view.js";
@@ -7,7 +7,7 @@ import { withInputPaste } from "./input-paste.js";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
 import { imageCache, imagePath, ImageViewport, loadImage } from "./image-preview.js";
 import { loadImages, markdownBody } from "./markdown-body.js";
-import { dirname, segments } from "./markdown-images.js";
+import { dirname, markdownFindTarget, segments } from "./markdown-images.js";
 import * as git from "./git.js";
 import { discover, nativeWindows } from "./repo-discovery.js";
 
@@ -143,6 +143,7 @@ export default class Git extends View {
     this.find = new ContentFind(this.handle, cx);
     this.imageViewport = new ImageViewport();
     this.markdownImages = new Map();
+    this.markdownScroll = ScrollHandle.new();
     this.wrap = localStorage.getItem("diff.wrap") !== "false";
     this.historyDiff = new DiffView(cx);
     this.historyDiffTarget = { select: (range) => this.historyDiff.reveal(range) };
@@ -767,14 +768,19 @@ export default class Git extends View {
 
   updateFindTarget() {
     // A History popup can preview its commit's Markdown; the History panel only ever shows the diff.
+    const file = this.popupRequest?.file ?? (this.mode === "changes" ? this.open : null);
+    if (this.markdown && markdownPath(file?.path)) {
+      const preview = this.preview;
+      if (preview?.text) preview.findTarget ??= markdownFindTarget(preview, this.markdownScroll);
+      this.find.setTarget(preview?.text, preview?.findTarget);
+      return;
+    }
     if (this.mode === "history") {
-      if (this.popupRequest && this.markdown && markdownPath(this.popupRequest.file.path)) this.find.setTarget(this.preview?.text);
-      else this.find.setTarget(this.history.file && this.historyDiff.rows.length ? this.historyDiff.text : undefined,
+      this.find.setTarget(this.history.file && this.historyDiff.rows.length ? this.historyDiff.text : undefined,
         this.historyDiffTarget);
       return;
     }
-    if (this.markdown && markdownPath(this.open?.path)) this.find.setTarget(this.preview?.text);
-    else this.find.setTarget(this.diff.rows.length ? this.diff.text : undefined, this.diffTarget);
+    this.find.setTarget(this.diff.rows.length ? this.diff.text : undefined, this.diffTarget);
   }
 
   folderPaths(repo) {
@@ -1409,16 +1415,17 @@ export default class Git extends View {
     }
     if (markdownPath(selection.path) && this.markdown) {
       if (this.preview?.text) {
-        const { truncated, parts } = this.preview;
-        return v_flex().size_full().min_h(0).p(12).gap(10).overflow_y_scrollbar()
-          .child(markdownBody(parts, t, {
+        const { truncated, parts, blocks } = this.preview;
+        return v_flex().size_full().min_h(0).p(12).gap(10)
+          .child(markdownBody(blocks ?? parts, t, {
             id: `git-markdown-${JSON.stringify([selection.key, selection.path])}`,
             find: this.find,
             // A picture opens the same popup with the picture on top: one window, not a second one.
             onImage: (source, title, cx) => this.showImageLayer(source, title, cx),
             imageHeight: popupImageHeight(this.popupRequest ? this.popupMetrics()?.h : null),
             onSelection: (content, cx) => { if (content?.text) cx.write_to_clipboard(content.text); },
-          }))
+          }).id(this.popupRequest ? "git-popup-markdown" : "git-markdown")
+            .flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.markdownScroll))
           .when(truncated, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("Markdown preview truncated")));
       }
       return div().p(12).child(readableText("git-markdown-status",
@@ -1823,7 +1830,6 @@ export default class Git extends View {
             localStorage.setItem("diff.wrap", String(this.wrap));
             cx.notify();
           })))
-        .when(!layer && markdownPath(file.path), (el) => el.child(this.markdownToggle("git-popup-toggle-preview", t)))
         .child(action("git-popup-panel", "changes-readable/arrow-down-right", "Show in the side panel", false, t, () => this.openInPanel()))
         .child(action("git-popup-close", "workspace-chrome/x", "Close (Esc)", false, t, () => closeOverlay(this.overlay))))
       .when(this.find.open, (el) => el.child(this.find.render("git-popup-find-bar", t)
