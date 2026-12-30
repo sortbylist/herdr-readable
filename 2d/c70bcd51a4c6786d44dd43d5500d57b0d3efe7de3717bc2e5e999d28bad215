@@ -1,0 +1,19 @@
+mods/changes-readable/main.js
+  s_923a55a0b5fcc5::t_24e5591f6b0b93 380,451,480-485,540,557,578,596-599,640-644,833,837,839-842,845,1269,1274-1277,1280-1287,1303,1323,1325-1327,1329
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2dc70bcd51a4c6786d44dd43d5500d57b0d3efe7de3717bc2e5e999d28bad215",
+  "prompts": {},
+  "sessions": {
+    "s_923a55a0b5fcc5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "59d8a587-68b0-4876-9076-a5b6974eaa18",
+        "model": "unknown"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
