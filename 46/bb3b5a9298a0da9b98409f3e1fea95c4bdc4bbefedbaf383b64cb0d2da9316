@@ -1,0 +1,32 @@
+mods/changes-readable/main.js
+  s_7b3e23e297f8c3::t_fb0d63547b7ca6 1379-1384,1394,1837
+tests/popup-views.test.cjs
+  s_f2a91e641c62c2::t_bd819d99d88bab 30-33
+  s_f2a91e641c62c2::t_2f4f8391350c13 50-57
+  s_7b3e23e297f8c3::t_171fa9557f9619 28-29
+  s_7b3e23e297f8c3::t_ecc8d2442c296c 21-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "46bb3b5a9298a0da9b98409f3e1fea95c4bdc4bbefedbaf383b64cb0d2da9316",
+  "prompts": {},
+  "sessions": {
+    "s_7b3e23e297f8c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c159-344f-79b1-a166-2abcb0a9055d",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_f2a91e641c62c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2bb57-c0a9-71fa-ac6f-20b769f3dae6",
+        "model": "smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}

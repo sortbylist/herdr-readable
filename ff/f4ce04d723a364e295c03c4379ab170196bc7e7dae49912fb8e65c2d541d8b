@@ -1,0 +1,29 @@
+mods/changes-readable/diff-view.js
+  s_7b3e23e297f8c3::t_2f97c7172a7917 2,130-134,140
+mods/files-explorer/markdown-images.test.cjs
+  s_7b3e23e297f8c3::t_2f97c7172a7917 25-40
+mods/files-explorer/markdown-images.js
+  s_7b3e23e297f8c3::t_2f97c7172a7917 50-85
+mods/changes-readable/markdown-body.js
+  s_7b3e23e297f8c3::t_2f97c7172a7917 30,38
+mods/files-explorer/markdown-body.js
+  s_7b3e23e297f8c3::t_2f97c7172a7917 30,38
+mods/changes-readable/markdown-images.js
+  s_7b3e23e297f8c3::t_2f97c7172a7917 50-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fff4ce04d723a364e295c03c4379ab170196bc7e7dae49912fb8e65c2d541d8b",
+  "prompts": {},
+  "sessions": {
+    "s_7b3e23e297f8c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c159-344f-79b1-a166-2abcb0a9055d",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
