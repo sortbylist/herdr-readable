@@ -1,0 +1,22 @@
+mods/agent-session-history/local-history.cjs
+  s_7b3e23e297f8c3::t_e3b1d2a0355a5d 102-110,112
+mods/agent-session-history/local-history.test.cjs
+  s_7b3e23e297f8c3::t_8adc6c0b3a7736 35
+  s_7b3e23e297f8c3::t_d9b444aeaa3f3a 6,33-34,36-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c587e80c60ad428330d67c4980ea44d41beaf988ba5d6d354adff87d1bf8c5a7",
+  "prompts": {},
+  "sessions": {
+    "s_7b3e23e297f8c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c159-344f-79b1-a166-2abcb0a9055d",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
