@@ -38,6 +38,14 @@ for (const name of mods) {
   assert.match(source, /openOverlay\(\{ mod: "[a-z-]+", kind: "window", frame: "none", key: POPUP_WINDOW[\s\S]{0,40}?width: 1, height: 1/,
     `${name}: the popup covers the whole window so it can paint its own veil`);
   assert.match(source, /cursor_nwse_resize/, `${name}: the popup has a corner resize grip`);
+  const popup = source.split("  renderPopup(cx) {")[1].split("\n  }")[0];
+  const panel = popup.split("const panel = box")[1].split(".child(h_flex()")[0];
+  const veil = popup.split("const root = div()")[1];
+  assert.doesNotMatch(panel + veil, /\.on_mouse_down\(/, `${name}: the panel and veil must let text selection start`);
+  assert.match(panel, /\.on_mouse_down_out\([\s\S]*?button !== "left" && button !== "right"[\s\S]*?cx\.stop_propagation\(\);\s*closeOverlay\(this\.overlay\);/,
+    `${name}: only left or right presses outside the panel close it without reaching the files`);
+  assert.match(veil, /\.on_action\("overlay\.close"/, `${name}: the dialog handles Escape before closing`);
+  assert.match(popup, /this\.drag = \{ move: true/, `${name}: the title bar moves the panel`);
   // A bare window lets presses through to what is under it: the veil must take them and close.
   assert.match(source, /\.id\("[a-z-]+"\)\.size_full\(\)\.relative\(\)[\s\S]{0,200}?\.bg\("#00000059"\)/,
     `${name}: the root paints the veil`);

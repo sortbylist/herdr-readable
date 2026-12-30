@@ -73,7 +73,6 @@ const previewShared = "herdr-readable.files-preview";
 // panel inside it. The veil swallows presses outside the panel (closing it), so nothing under it
 // sees them and no menu can open above it; a press on the title bar moves the panel and the
 // bottom-right grip resizes it, both as plain view state, so the box follows the pointer.
-const POPUP_WINDOW = "herdr-readable.files-preview-panel";
 const POPUP_SIZE_KEY = "files.popup-size";
 // The panel's offset from centered, in layout px (0, 0 is the middle).
 const POPUP_AT_KEY = "files.popup-at";
@@ -178,7 +177,7 @@ export default class Files extends View {
       this.show(path, cx);
       return;
     }
-    openOverlay({ mod: "files-explorer", kind: "window", frame: "none", key: POPUP_WINDOW,
+    openOverlay({ mod: "files-explorer", kind: "dialog", frame: "none",
       width: 1, height: 1, props: { popup: { path, root: this.root, on: this.on, images: imageCache(this.markdownImages) } } });
   }
 
@@ -191,7 +190,7 @@ export default class Files extends View {
       cx?.notify();
       return;
     }
-    openOverlay({ mod: "files-explorer", kind: "window", frame: "none", key: POPUP_WINDOW, width: 1, height: 1,
+    openOverlay({ mod: "files-explorer", kind: "dialog", frame: "none", width: 1, height: 1,
       props: { popup: { path: this.file, root: this.root, on: this.on,
         images: imageCache(this.markdownImages), image: { source, title } } } });
   }
@@ -777,8 +776,11 @@ export default class Files extends View {
       .min_h(0).overflow_hidden().rounded(10)
       .bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .shadow_lg()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_mouse_down("right", (_e, cx) => cx.stop_propagation())
+      .on_mouse_down_out(({ button }, cx) => {
+        if (button !== "left" && button !== "right") return;
+        cx.stop_propagation();
+        closeOverlay(this.overlay);
+      })
       .child(h_flex().h(34).flex_none().px(12).gap(4).items_center().border_b(1).border_color(t.border)
         .cursor_default()
         .on_mouse_down("left", (event, cx) => {
@@ -806,10 +808,7 @@ export default class Files extends View {
           .child(this.imageViewport.render(layer.source, t))))
         .child(this.resizeGrip(t)));
     const root = div().id("files-popup").size_full().relative()
-      // The native dialog's veil: dark, and every press outside the panel closes the popup.
-      .bg("#00000059").track_focus(this.handle)
-      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); closeOverlay(this.overlay); })
-      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); closeOverlay(this.overlay); })
+      .track_focus(this.handle)
       .on_size_change(({ width, height }, cx) => {
         const zoom = popupZoom(), viewport = { width: width / zoom, height: height / zoom };
         if (this.viewport && Math.abs(viewport.width - this.viewport.width) < 2
@@ -817,19 +816,17 @@ export default class Files extends View {
         this.viewport = viewport;
         cx.notify();
       })
-      .on_key_down((event, cx) => {
-        if (event.key !== "escape") return;
+      .on_action("overlay.close", (_event, cx) => {
+        cx.stop_propagation();
         // The picture layer is the innermost thing Esc closes.
         if (this.imageLayer) {
           this.imageLayer = null;
           this.imageViewport.reset();
-          cx.stop_propagation();
           cx.notify();
           return;
         }
-        if (this.find.open) return;
-        closeOverlay(this.overlay);
-        cx.stop_propagation();
+        if (this.find.open) this.find.close(cx);
+        else closeOverlay(this.overlay);
       })
       .on_window_mouse_move(track)
       .on_window_mouse_up("left", (event, cx) => {

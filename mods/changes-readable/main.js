@@ -36,7 +36,6 @@ const previewShared = "herdr-readable.git-preview";
 // inside it. The veil swallows presses outside the panel (closing it), so nothing under it sees
 // them and no menu can open above it; the title bar moves the panel and the corner grip resizes
 // it, both as plain view state, so the box follows the pointer.
-const POPUP_WINDOW = "herdr-readable.git-preview-panel";
 const POPUP_SIZE_KEY = "git.popup-size";
 // The panel's offset from centered, in layout px (0, 0 is the middle).
 const POPUP_AT_KEY = "git.popup-at";
@@ -206,7 +205,7 @@ export default class Git extends View {
 
   // One popup at a time, over the whole window: the same key replaces the open one.
   popup(repo, request) {
-    openOverlay({ mod: "changes-readable", kind: "window", frame: "none", key: POPUP_WINDOW,
+    openOverlay({ mod: "changes-readable", kind: "dialog", frame: "none",
       width: 1, height: 1,
       props: { popup: { ...request, repo: { key: repo.key, root: repo.root, on: repo.on ?? null, name: repo.name, branch: repo.branch ?? null },
         wrap: this.wrap, images: imageCache(this.markdownImages) } } });
@@ -1796,8 +1795,11 @@ export default class Git extends View {
       .min_h(0).overflow_hidden().rounded(10)
       .bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .shadow_lg()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_mouse_down("right", (_e, cx) => cx.stop_propagation())
+      .on_mouse_down_out(({ button }, cx) => {
+        if (button !== "left" && button !== "right") return;
+        cx.stop_propagation();
+        closeOverlay(this.overlay);
+      })
       .child(h_flex().h(34).flex_none().px(12).gap(4).items_center().border_b(1).border_color(t.border)
         .cursor_default()
         .on_mouse_down("left", (event, cx) => {
@@ -1813,9 +1815,6 @@ export default class Git extends View {
         .when(Boolean(layer) && this.mode === "changes", (el) => el.child(action("git-popup-back", "workspace-chrome/chevron-left",
           "Back to the file", false, t, (_event, cx) => { this.imageLayer = null; this.imageViewport.reset(); cx.notify(); })))
         // The picture layer has no text: diff/preview, find and wrap mean nothing over it.
-        .when(!layer && markdownPath(file.path), (el) => el
-          .child(action("git-popup-diff", "workspace-chrome/git-compare", "Diff", !this.markdown, t, (_event, cx) => this.showMarkdown(false, cx)))
-          .child(action("git-popup-markdown", "workspace-chrome/file-text", "Markdown preview", this.markdown, t, (_event, cx) => this.showMarkdown(true, cx))))
         .when(!layer, (el) => el.child(action("git-popup-find", "workspace-chrome/search", findLabel, this.find.open, t, (_event, cx) => this.find.toggle(cx))))
         .when(!layer && !showingMarkdown, (el) => el.child(action("git-popup-wrap", "changes-readable/word-wrap",
           this.wrap ? "Turn off word wrap" : "Turn on word wrap", this.wrap, t, (_event, cx) => {
@@ -1824,6 +1823,7 @@ export default class Git extends View {
             localStorage.setItem("diff.wrap", String(this.wrap));
             cx.notify();
           })))
+        .when(!layer && markdownPath(file.path), (el) => el.child(this.markdownToggle("git-popup-toggle-preview", t)))
         .child(action("git-popup-panel", "changes-readable/arrow-down-right", "Show in the side panel", false, t, () => this.openInPanel()))
         .child(action("git-popup-close", "workspace-chrome/x", "Close (Esc)", false, t, () => closeOverlay(this.overlay))))
       .when(this.find.open, (el) => el.child(this.find.render("git-popup-find-bar", t)
@@ -1843,10 +1843,7 @@ export default class Git extends View {
         .child(readableText("git-popup-note", this.note, t, 11, t.ansi1))))
       .when(Boolean(box), (el) => el.child(this.resizeGrip(t)));
     const root = div().id("git-popup").size_full().relative()
-      // The native dialog's veil: dark, and every press outside the panel closes the popup.
-      .bg("#00000059").track_focus(this.handle)
-      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); closeOverlay(this.overlay); })
-      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); closeOverlay(this.overlay); })
+      .track_focus(this.handle)
       .on_size_change(({ width, height }, cx) => {
         const zoom = popupZoom(), viewport = { width: width / zoom, height: height / zoom };
         if (this.viewport && Math.abs(viewport.width - this.viewport.width) < 2
@@ -1854,19 +1851,17 @@ export default class Git extends View {
         this.viewport = viewport;
         cx.notify();
       })
-      .on_key_down((event, cx) => {
-        if (event.key !== "escape") return;
+      .on_action("overlay.close", (_event, cx) => {
+        cx.stop_propagation();
         // The picture layer is the innermost thing Esc closes.
         if (this.imageLayer) {
           this.imageLayer = null;
           this.imageViewport.reset();
-          cx.stop_propagation();
           cx.notify();
           return;
         }
-        if (this.find.open) return;
-        closeOverlay(this.overlay);
-        cx.stop_propagation();
+        if (this.find.open) this.find.close(cx);
+        else closeOverlay(this.overlay);
       })
       .on_window_mouse_move(track)
       .on_window_mouse_up("left", (event, cx) => {
