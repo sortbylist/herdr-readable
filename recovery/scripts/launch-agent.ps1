@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory, Position = 0)] [ValidateSet('codex','claude')] [string] $Agent,
     [string] $RecoveryCodexHome,
     [switch] $UserResume,
@@ -38,8 +38,9 @@ try {
             $session = [guid]::NewGuid().ToString()
             $options = @('--session-id', $session)
         }
-        if ($session) {
-            Save-HerdrSessionCheckpoint $Agent $session (Get-Location).ProviderPath $PID
+        # 自定义 CODEX_HOME 时即使走 fork 也记录 codexHome 检查点，确保子会话后续可被识别（不写入父会话 ID）。
+        if ($session -or ($Agent -eq 'codex' -and $RecoveryCodexHome -and [IO.Path]::IsPathFullyQualified($RecoveryCodexHome))) {
+            Save-HerdrSessionCheckpoint $Agent ($session ?? '') (Get-Location).ProviderPath $PID
         }
     }
 

@@ -7,9 +7,9 @@ const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const script = join(__dirname, "local-history.cjs");
-const lookup = payload => {
-  const result = spawnSync(process.execPath, [script, "terminal-session", "claude", JSON.stringify(payload)], {
-    encoding: "utf8", timeout: 30000, windowsHide: true,
+const lookup = (payload, agent = "claude", env = process.env) => {
+  const result = spawnSync(process.execPath, [script, "terminal-session", agent, JSON.stringify(payload)], {
+    encoding: "utf8", timeout: 30000, windowsHide: true, env,
   });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
@@ -34,6 +34,96 @@ assert.deepEqual(lookup({
   argv: ["pwsh.exe", "-Command", "claude"],
   cwd: "D:\\somewhere",
 }), { state: "unbound" });
+
+// Claude --fork-session 启动的子会话不能误绑定到命令行中的父会话 ID（含 -r / --resume= / -Command 形式）。
+{
+  const claudeRoot = mkdtempSync(join(__dirname, ".herdr-claude-fork-"));
+  const parentId = "11111111-1111-4111-8111-111111111111";
+  try {
+    const projectDir = join(claudeRoot, "projects", "test-project");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(join(projectDir, `${parentId}.jsonl`), "{}\n");
+    const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeRoot };
+    assert.deepEqual(lookup({
+      argv: ["claude", "--resume", parentId],
+      cwd: "D:\\somewhere", address: "tZZZ", created: 1, pid: 1,
+    }, "claude", env), { state: "bound", session: parentId, cwd: "D:\\somewhere" });
+    assert.deepEqual(lookup({
+      argv: ["claude", `--resume=${parentId}`],
+      cwd: "D:\\somewhere", address: "tZZZ", created: 1, pid: 1,
+    }, "claude", env), { state: "bound", session: parentId, cwd: "D:\\somewhere" });
+    assert.deepEqual(lookup({
+      argv: ["claude", "-r", parentId],
+      cwd: "D:\\somewhere", address: "tZZZ", created: 1, pid: 1,
+    }, "claude", env), { state: "bound", session: parentId, cwd: "D:\\somewhere" });
+    assert.deepEqual(lookup({
+      argv: ["claude", "--resume", parentId, "--fork-session"],
+      cwd: "D:\\somewhere", address: "tZZZ", created: 1, pid: 1,
+    }, "claude", env), { state: "unbound" });
+    assert.deepEqual(lookup({
+      argv: ["claude", "-r", parentId, "--fork-session"],
+      cwd: "D:\\somewhere", address: "tZZZ", created: 1, pid: 1,
+    }, "claude", env), { state: "unbound" });
+    assert.deepEqual(lookup({
+      argv: ["pwsh.exe", "-NoExit", "-Command", `& 'claude' '--resume=${parentId}' '--fork-session'`],
+      cwd: "D:\\somewhere", address: "tZZZ", created: 1, pid: 1,
+    }, "claude", env), { state: "unbound" });
+  } finally {
+    rmSync(claudeRoot, { recursive: true });
+  }
+}
+
+// Pi 终端会话识别：带空格路径不被拆断、存活检查点需匹配终端与目录、--fork 参数不得误绑定父会话。
+{
+  const piRoot = mkdtempSync(join(__dirname, ".herdr-pi-bind-"));
+  try {
+    const spacedDir = join(piRoot, "with space");
+    mkdirSync(spacedDir, { recursive: true });
+    const parentFile = join(spacedDir, "parent session.jsonl");
+    const childFile = join(spacedDir, "child session.jsonl");
+    writeFileSync(parentFile, "{}\n");
+    writeFileSync(childFile, "{}\n");
+    const checkpoints = join(piRoot, "herdr-session-recovery", "checkpoints", "testcore");
+    mkdirSync(checkpoints, { recursive: true });
+    const env = { ...process.env, LOCALAPPDATA: piRoot, HC_SESSION: "testcore" };
+    assert.deepEqual(lookup({
+      argv: ["pi", "--fork", parentFile],
+      cwd: "D:\\somewhere", address: "tpi1", created: 1, pid: 1,
+    }, "pi", env), { state: "unbound" });
+    assert.deepEqual(lookup({
+      argv: ["pi", `--fork=${parentFile}`],
+      cwd: "D:\\somewhere", address: "tpi1", created: 1, pid: 1,
+    }, "pi", env), { state: "unbound" });
+    assert.deepEqual(lookup({
+      argv: ["pi", "--session", parentFile],
+      cwd: "D:\\somewhere", address: "tpi1", created: 1, pid: 1,
+    }, "pi", env), { state: "bound", session: parentFile, cwd: "D:\\somewhere" });
+    assert.deepEqual(lookup({
+      argv: ["pi", `--session=${parentFile}`],
+      cwd: "D:\\somewhere", address: "tpi1", created: 1, pid: 1,
+    }, "pi", env), { state: "bound", session: parentFile, cwd: "D:\\somewhere" });
+    // 目录不匹配的陈旧检查点不得绑定。
+    writeFileSync(join(checkpoints, "tpi1.json"), JSON.stringify({
+      terminal: "tpi1", agent: "pi", session: childFile, file: childFile,
+      folder: "D:\\other", pid: process.pid,
+    }));
+    assert.deepEqual(lookup({
+      argv: ["pi", "--fork", parentFile],
+      cwd: "D:\\child", address: "tpi1", created: 1, pid: 1,
+    }, "pi", env), { state: "unbound" });
+    // 终端与目录匹配的存活检查点正确绑定子会话。
+    writeFileSync(join(checkpoints, "tpi1.json"), JSON.stringify({
+      terminal: "tpi1", agent: "pi", session: childFile, file: childFile,
+      folder: "D:\\child", pid: process.pid,
+    }));
+    assert.deepEqual(lookup({
+      argv: ["pi", "--fork", parentFile],
+      cwd: "D:\\child", address: "tpi1", created: 1, pid: 1,
+    }, "pi", env), { state: "bound", session: childFile, cwd: "D:\\child" });
+  } finally {
+    rmSync(piRoot, { recursive: true });
+  }
+}
 
 console.log("local-history: a terminal with no session to claim is left unbound");
 

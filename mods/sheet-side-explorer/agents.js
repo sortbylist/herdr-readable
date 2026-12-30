@@ -1,7 +1,7 @@
 import { div, image, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions, appHome, exec } from "herdr";
-import { archiveReady, canArchive, prepareArchive, processArchive, startArchive } from "./agent-archive.js";
+import { archiveReady, canArchive, canFork, forkAmbiguous, forkReady, prepareArchive, processArchive, startArchive, startFork } from "./agent-archive.js";
 import { AgentRecovery, titleFor } from "./agent-recovery.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -281,10 +281,14 @@ export class AgentList {
     };
     const duration = age(now - (this.changed[a.address]?.at ?? a.since ?? now));
     const machine = !a.resume && a.address.includes("/") ? a.address.split("/")[0] : null;
-    const title = detail ?? a.program?.name ?? label;
+    const rawTitle = detail ?? a.program?.name ?? label;
+    const forked = /^↳\s+/.test(rawTitle);
+    const title = forked ? rawTitle.replace(/^↳\s+/, "") : rawTitle;
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     const ready = archiveReady(a);
     const archiveHint = ready ? "Archive" : "Archive unavailable";
+    const forkable = forkReady(a) || forkAmbiguous(a);
+    const forkHint = forkable ? "Fork in New Tab" : "Fork unavailable";
     const tools = h_flex().h(19).gap(4).flex_none().items_center()
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
         .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
@@ -302,6 +306,19 @@ export class AgentList {
             this.togglePin(a, cx);
           })
           .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
+      .when(canFork(a) && this.hovered === a.address, el => el.child(
+        Button.new(`agent-fork-${a.address}`).size(19).flex_none().flex().items_center().justify_center()
+          .rounded(4).text_color(forkable ? t.dim : t.input).cursor_pointer().tab_stop(true)
+          .disabled(!forkable)
+          .hover(style => style.bg(t.selected).text_color(t.foreground))
+          .focus(style => style.bg(t.selected).text_color(t.foreground))
+          .accessibility_label("Fork in New Tab").tooltip(forkHint)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .when(forkable, el => el.on_click((_e, cx) => {
+            cx.stop_propagation();
+            startFork(a, title);
+            cx.notify();
+          })).child(svg("mods/sheet-side-explorer/fork.svg").size(14))))
       .when(canArchive(a), el => el.child(
         Button.new(`agent-archive-${a.address}`).size(19).flex_none().flex().items_center().justify_center()
           .rounded(4).text_color(ready ? t.dim : t.input).cursor_pointer().tab_stop(true)
@@ -332,8 +349,10 @@ export class AgentList {
         .child(div().flex_none().text_size(11).text_color(t.dim)
           .child(a.opening ? "Opening…" : a.resume ? "Resume" : duration))
         .child(mark(t, a.viewedDone ? null : a.status, true, Boolean(a.resume))))
-      .child(div().min_w(0).max_h(36).overflow_hidden().whitespace_normal().line_height("18px")
-        .font_medium().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title))
+      .child(h_flex().min_w(0).gap(4).items_start()
+        .when(forked, el => el.child(div().pt(3).flex_none().child(svg("mods/sheet-side-explorer/fork.svg").size(12).text_color(t.dim))))
+        .child(div().flex_1().min_w(0).max_h(36).overflow_hidden().whitespace_normal().line_height("18px")
+          .font_medium().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title)))
       .child(h_flex().h(19).gap(5).items_center().text_size(11).text_color(t.dim)
         .when(Boolean(branch), el => el.child(svg("mods/workspace-chrome/branch.svg").size(12).flex_none()))
         .child(div().flex_1().min_w(0).truncate().child([branch, machine].filter(Boolean).join(" · ")))

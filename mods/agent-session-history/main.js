@@ -15,6 +15,11 @@ const preloadDelay = 250;
 const historyScript = (agent = "codex") => `${appHome()}/mods/${mod}/${agent === "codex" ? "codex-history" : "local-history"}.cjs`;
 const filters = [["active", "Active"], ["archived", "Archived"]];
 const archiveAgents = new Set(["codex", "claude"]);
+const FORK_PREFIX = "↳ ";
+const forkTabName = title => {
+  const base = (title ?? "").replace(/^↳\s+/, "").trim();
+  return base ? `${FORK_PREFIX}${base}` : FORK_PREFIX.trim();
+};
 const allScope = ["all", "All", "All sessions on this machine"];
 const historyCache = new Map();
 const historyRevisions = new Map();
@@ -315,6 +320,28 @@ export default class AgentSessionHistory extends View {
     this.openTerminal(session.title, session.cwd, argv, cx);
   }
 
+  forkSession(session, cx) {
+    if (this.archivePending) return;
+    this.sessionMenu = null;
+    this.actionError = "";
+    if (!session.folderAvailable) {
+      this.actionError = "The original working folder is unavailable.";
+      cx.notify();
+      return;
+    }
+    let argv;
+    if (this.agent.key === "codex") {
+      argv = this.agent.run.includes("--no-daemon")
+        ? [...this.agent.run, "fork", session.id]
+        : [...this.agent.run, "--no-daemon", "fork", session.id];
+    } else if (this.agent.key === "pi") {
+      argv = [...this.agent.run, "--fork", session.path];
+    } else {
+      argv = [...this.agent.run, "--resume", session.id, "--fork-session"];
+    }
+    this.openTerminal(forkTabName(session.title), session.cwd, argv, cx);
+  }
+
   setArchived(session, archived, cx, resume = false) {
     if (!archiveAgents.has(this.agent?.key)) return;
     if (this.archivePending || session.archived === archived) return;
@@ -350,7 +377,7 @@ export default class AgentSessionHistory extends View {
     });
   }
 
-  archiveMenu(session, t) {
+  sessionActionMenu(session, t, supportsArchive) {
     const id = `history-actions-${session.id}`;
     const label = session.archived ? "Unarchive" : "Archive";
     const actions = div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(5)
@@ -363,15 +390,18 @@ export default class AgentSessionHistory extends View {
         cx.notify();
       }).child("⋯");
     return Popup.new(`${id}-popup`, actions).flex_none().anchor("bottom_right")
-      .when(this.sessionMenu === session, el => el.content(v_flex().id(`${id}-menu`).w(132).p(5)
+      .when(this.sessionMenu === session, el => el.content(v_flex().id(`${id}-menu`).w(152).p(5)
         .rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_md()
         .on_mouse_down_out((_event, cx) => {
           this.sessionMenu = null;
           cx.notify();
         })
-        .child(div().id(`${id}-archive`).px(8).py(6).rounded(5).text_size(12).text_color(t.foreground)
+        .child(div().id(`${id}-fork`).px(8).py(6).rounded(5).text_size(12).text_color(t.foreground)
           .cursor_pointer().hover(style => style.bg(t.hover))
-          .on_click((_event, cx) => this.setArchived(session, !session.archived, cx)).child(label))));
+          .on_click((_event, cx) => this.forkSession(session, cx)).child("Fork in New Tab"))
+        .when(supportsArchive, menu => menu.child(div().id(`${id}-archive`).px(8).py(6).rounded(5)
+          .text_size(12).text_color(t.foreground).cursor_pointer().hover(style => style.bg(t.hover))
+          .on_click((_event, cx) => this.setArchived(session, !session.archived, cx)).child(label)))));
   }
 
   openTerminal(name, folder, argv, cx) {
@@ -387,7 +417,7 @@ export default class AgentSessionHistory extends View {
   renderPicker(t) {
     const rows = this.rows();
     const supportsArchive = archiveAgents.has(this.agent?.key);
-    const showSessionMenu = supportsArchive && this.filter !== "archived";
+    const showSessionMenu = !supportsArchive || this.filter !== "archived";
     const pageCount = Math.ceil(rows.length / pageSize);
     const start = this.page * pageSize;
     const pageRows = rows.slice(start, start + pageSize);
@@ -513,7 +543,7 @@ export default class AgentSessionHistory extends View {
                 .child(div().truncate().text_size(11).text_color(t.dim).child(
                   `${archiveAgents.has(this.agent?.key) && session.archived ? "Archived · " : ""}${session.folderAvailable ? "" : "Folder unavailable · "}${session.cwd ?? ""}`)))
               .child(position(localTime(session.createdAt))).child(position(localTime(session.updatedAt), t.muted)))
-            .when(showSessionMenu, el => el.child(this.archiveMenu(session, t)))))))
+            .when(showSessionMenu, el => el.child(this.sessionActionMenu(session, t, supportsArchive)))))))
       .when(Boolean(feedback), el => el.child(h_flex().flex_none().h(30).items_center().gap(8).px(6)
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(this.actionError ? t.ansi1 : t.dim)
           .child(feedback))

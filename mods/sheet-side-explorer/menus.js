@@ -4,7 +4,7 @@ import { closeOverlay, exec, keys, machines, openOverlay, props, run, setShared,
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill } from "./spaces.js";
 import { canOpenExplorer } from "./explorer-row.js";
 import { openInExplorer } from "./explorer-actions.js";
-import { startArchive, tabArchiveTarget } from "./agent-archive.js";
+import { startArchive, startFork, tabArchiveTarget, tabForkTarget } from "./agent-archive.js";
 
 export function formatShortcut(keys, mac) {
   const labels = mac
@@ -54,7 +54,8 @@ export function formatShortcut(keys, mac) {
 }
 
 export function icon(name, size) {
-  return svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
+  const path = name.includes("/") ? name : `mods/workspace-chrome/${name}.svg`;
+  return svg(path).size(size).flex_none();
 }
 
 export class SidebarMenu {
@@ -152,11 +153,16 @@ export class SidebarMenu {
       closeOverlay(props().overlay);
       run(name, args);
     } });
+    const forkAgent = tabForkTarget(id);
     const agent = tabArchiveTarget(id);
     return [
       command("Rename", "square-pen", "tab.rename", { id }),
       command("New tab", "plus", "tab.new", { space }),
       { ...command("Close", "x", "tab.close", { id }), separated: true },
+      ...(forkAgent ? [{ label: "Fork in New Tab", icon: "mods/sheet-side-explorer/fork.svg", action: () => {
+        startFork(forkAgent);
+        closeOverlay(props().overlay);
+      } }] : []),
       ...(agent ? [{ label: "Archive", icon: "archive", action: () => {
         startArchive(agent);
         closeOverlay(props().overlay);

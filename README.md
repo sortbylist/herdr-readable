@@ -78,9 +78,9 @@ Settings > Look 的 **Open views in a popup**（默认开）让 Files、改动�
 
 ## 重启恢复
 
-Herdr Core 重建终端后，能识别会话的 Agent 回到原来的状态分组，**Resume** 在原 Space 和目录打开新标签继续对话；只重开 App 时会接回仍在运行的会话。Idle 或 Done 的卡片右下角有 **Archive**（单个终端也可从标签右键菜单执行），归档的会话在 **Session History → Archived** 里可以取消归档继续。
+Herdr Core 重建终端后，能识别会话的 Agent 回到原来的状态分组，**Resume** 在原 Space 和目录打开新标签继续对话；只重开 App 时会接回仍在运行的会话。Idle 或 Done 的卡片右下角有 **Archive**（单个终端也可从标签右键菜单执行），归档的会话在 **Session History → Archived** 里可以取消归档继续；同一入口与悬停在卡片上时的 Fork 按钮还支持 **Fork in New Tab**，在原工作目录用独立进程分叉 Codex、Claude Code 或 Pi 会话（新标签名带 `↳` 图标前缀，不影响原会话）。
 
-**Session History** 可按目录或 Git 仓库筛选、按标题/目录/ID 搜索、按时间排序；Codex 和 Claude Code 分 Active / Archived，Pi 是单一列表。Pi 的卡片显示会话自身的标题——会话名，没有就用第一条用户消息。需要 PowerShell 7、Node.js 和本机 Agent CLI；Pi 没有原生归档。细节见 [RECIPE.md](RECIPE.md)。
+**Session History** 可按目录或 Git 仓库筛选、按标题/目录/ID 搜索、按时间排序；Codex 和 Claude Code 分 Active / Archived，Pi 是单一列表。行尾 `⋯` 菜单支持 **Fork in New Tab**（Codex/Claude Code 同时保留归档项）。Pi 的卡片显示会话自身的标题——会话名，没有就用第一条用户消息。需要 PowerShell 7、Node.js 和本机 Agent CLI；Pi 没有原生归档。细节见 [RECIPE.md](RECIPE.md)。
 
 ## 开发
 

@@ -8,18 +8,55 @@ const { availableFolder, sessionScopes } = require("./session-folders.cjs");
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function commandArguments(argv) {
-  return argv.flatMap(value => {
-    const parts = value.match(/'[^']*'|"[^"]*"|[^\s]+/g) ?? [value];
-    return parts.map(part => part.length > 1 && (
-      (part.startsWith("'") && part.endsWith("'")) || (part.startsWith('"') && part.endsWith('"'))
-    ) ? part.slice(1, -1) : part);
-  });
+  const result = [];
+  for (let index = 0; index < argv.length; index++) {
+    const value = String(argv[index] ?? "");
+    // 仅对 PowerShell -Command 的整段命令字符串做分词，避免破坏已分词 argv 中带空格的路径。
+    if (/^-command$/i.test(value) && index + 1 < argv.length) {
+      result.push(value);
+      const command = String(argv[++index] ?? "");
+      const parts = command.match(/'[^']*'|"[^"]*"|[^\s]+/g) ?? [command];
+      for (const part of parts) {
+        result.push(part.length > 1 && (
+          (part.startsWith("'") && part.endsWith("'")) || (part.startsWith('"') && part.endsWith('"'))
+        ) ? part.slice(1, -1) : part);
+      }
+      continue;
+    }
+    result.push(value);
+  }
+  return result;
 }
 
-function argument(argv, name) {
+function argument(argv, ...names) {
   const args = commandArguments(argv);
-  const index = args.lastIndexOf(name);
-  return index >= 0 ? args[index + 1] : null;
+  for (let index = args.length - 1; index >= 0; index--) {
+    const current = args[index];
+    for (const name of names) {
+      if (current === name) return args[index + 1] ?? null;
+      if (name.startsWith("--") && current.startsWith(`${name}=`)) return current.slice(name.length + 1);
+    }
+  }
+  return null;
+}
+
+function hasFlag(argv, name) {
+  return commandArguments(argv).some(arg => arg === name || (name.startsWith("--") && arg.startsWith(`${name}=`)));
+}
+
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeFolder(folder) {
+  if (typeof folder !== "string" || !folder) return "";
+  return resolve(folder).replace(/[\\/]+$/, "").toLowerCase();
 }
 
 function claudeConfig() {
@@ -75,12 +112,46 @@ function claudeAgentSession(address) {
 }
 
 function claudeBinding(input) {
-  const direct = argument(input.argv ?? [], "--resume") || argument(input.argv ?? [], "--session-id") ||
-    checkpointClaudeSession(input);
+  const argv = input.argv ?? [];
+  // 使用 --fork-session 启动时，命令行中的 --resume/-r 指向父会话而非当前子会话，必须以实时进程信息为准。
+  const forked = hasFlag(argv, "--fork-session");
+  const resumed = argument(argv, "--resume", "-r");
+  const direct = forked
+    ? null
+    : resumed || argument(argv, "--session-id") || checkpointClaudeSession(input);
   const live = direct ? null : claudeAgentSession(input.address);
   const session = direct ?? live?.sessionId ?? null;
+  if (forked && session && resumed && session.toLowerCase() === resumed.toLowerCase()) {
+    return { state: "unbound" };
+  }
   if (!uuid.test(session ?? "") || !claudeSessionFile(session)) return { state: "unbound" };
   return { state: "bound", session, cwd: live?.cwd ?? input.cwd };
+}
+
+function piBinding(input) {
+  const argv = input.argv ?? [];
+  if (input.address && process.env.LOCALAPPDATA) {
+    const file = join(process.env.LOCALAPPDATA, "herdr-session-recovery", "checkpoints",
+      process.env.HC_SESSION || "default", `${input.address}.json`);
+    try {
+      const checkpoint = JSON.parse(readFileSync(file, "utf8"));
+      const folderMatches = !input.cwd || (checkpoint.folder &&
+        normalizeFolder(checkpoint.folder) === normalizeFolder(input.cwd));
+      if (checkpoint.agent === "pi" && checkpoint.terminal === input.address &&
+          folderMatches && isProcessAlive(checkpoint.pid) &&
+          typeof checkpoint.file === "string" && checkpoint.file.toLowerCase().endsWith(".jsonl") &&
+          existsSync(checkpoint.file)) {
+        return { state: "bound", session: checkpoint.file, cwd: checkpoint.folder || input.cwd };
+      }
+    } catch {}
+  }
+  // 使用 --fork 启动时，命令行参数指向父会话文件，未写入新会话检查点前不猜测。
+  if (hasFlag(argv, "--fork")) return { state: "unbound" };
+  const direct = argument(argv, "--session");
+  if (direct && direct.toLowerCase().endsWith(".jsonl") && existsSync(direct)) {
+    return { state: "bound", session: direct, cwd: input.cwd };
+  }
+  return { state: "unbound" };
 }
 
 async function claudeSessions() {
@@ -148,7 +219,9 @@ async function main() {
   if (action === "terminal-session") {
     const [agent, payload] = args;
     const input = JSON.parse(payload);
-    const result = agent === "claude" ? claudeBinding(input) : null;
+    const result = agent === "claude" ? claudeBinding(input)
+      : agent === "pi" ? piBinding(input)
+      : null;
     if (!result) throw new Error("Unsupported session history agent");
     console.log(JSON.stringify(result));
     return;
