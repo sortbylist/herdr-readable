@@ -18,6 +18,13 @@ for (const name of mods) {
 }
 
 const git = fs.readFileSync(join(root, "mods", "changes-readable", "main.js"), "utf8");
+assert.match(git, /this\.markdownToggle\("git-toggle-preview", t\)/);
+assert.match(git, /this\.markdownToggle\("git-popup-toggle-preview", t\)/);
+assert.doesNotMatch(git, /action\("git-popup-(?:diff|markdown)"/);
+const popupButtons = git.match(/"git-popup-(?:find|wrap|toggle-preview|panel|close)"/g);
+assert.deepEqual(popupButtons, ["find", "wrap", "toggle-preview", "panel", "close"].map(name => `"git-popup-${name}"`));
+assert.match(git, /\.when\(!layer && !showingMarkdown, \(el\) => el\.child\(action\("git-popup-wrap"/);
+assert.doesNotMatch(git.slice(git.indexOf(String.fromCharCode(34)+"git-popup-find"+String.fromCharCode(34)), git.indexOf(String.fromCharCode(34)+"git-popup-toggle-preview"+String.fromCharCode(34))), /div\(\)/);
 assert.match(git, /markdownFindTarget\(preview, this\.markdownScroll\)/);
 assert.match(git, /markdownBody\(blocks \?\? parts, t,[\s\S]*?\.track_scroll\(this\.markdownScroll\)/);
 const diff = fs.readFileSync(join(root, "mods", "changes-readable", "diff-view.js"), "utf8");

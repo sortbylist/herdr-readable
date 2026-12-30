@@ -1376,6 +1376,12 @@ export default class Git extends View {
       .child(div().flex_1().min_w(0).truncate().child(name));
   }
 
+  markdownToggle(id, t) {
+    return action(id, this.markdown ? "workspace-chrome/git-compare" : "workspace-chrome/file-text",
+      this.markdown ? "Show the diff" : "Markdown preview", false, t,
+      (_event, cx) => this.showMarkdown(!this.markdown, cx));
+  }
+
   previewToolbar(t, repo, file, cx) {
     const showingMarkdown = markdownPath(file.path) && this.markdown;
     const findLabel = this.find.open ? "Close find (Esc)" : showingMarkdown ? "Find in preview (Ctrl+F)" : "Find in diff (Ctrl+F)";
@@ -1385,9 +1391,7 @@ export default class Git extends View {
         .child(readableText("git-changes-path", label, t, 11).truncate()))
       .when(stageable(file), (el) => el.child(action("git-stage-file", "workspace-chrome/plus", "Stage file", false, t, (_event, cx) => this.stageSelection(cx))))
       .when(file.staged && !file.conflict, (el) => el.child(action("git-unstage-file", "workspace-chrome/minus", "Unstage file", false, t, (_event, cx) => this.unstageSelection(cx))))
-      .when(markdownPath(file.path), (el) => el
-        .child(action("git-show-diff", "workspace-chrome/git-compare", "Diff", !this.markdown, t, (_event, cx) => this.showMarkdown(false, cx)))
-        .child(action("git-show-markdown", "workspace-chrome/file-text", "Markdown preview", this.markdown, t, (_event, cx) => this.showMarkdown(true, cx))))
+      .when(markdownPath(file.path), (el) => el.child(this.markdownToggle("git-toggle-preview", t)))
       .when(!file.dir, (el) => el.child(action("git-open-popup", "changes-readable/arrow-up-left", "Open in a popup", false, t, (_event, cx) => this.openPreview(repo, file, cx, true))))
       .child(action("git-find", "workspace-chrome/search", findLabel, this.find.open, t, (_event, cx) => this.find.toggle(cx)))
       .when(!showingMarkdown, (el) => el.child(action("git-wrap", "changes-readable/word-wrap",
@@ -1830,6 +1834,7 @@ export default class Git extends View {
             localStorage.setItem("diff.wrap", String(this.wrap));
             cx.notify();
           })))
+        .when(!layer && markdownPath(file.path), (el) => el.child(this.markdownToggle("git-popup-toggle-preview", t)))
         .child(action("git-popup-panel", "changes-readable/arrow-down-right", "Show in the side panel", false, t, () => this.openInPanel()))
         .child(action("git-popup-close", "workspace-chrome/x", "Close (Esc)", false, t, () => closeOverlay(this.overlay))))
       .when(this.find.open, (el) => el.child(this.find.render("git-popup-find-bar", t)
