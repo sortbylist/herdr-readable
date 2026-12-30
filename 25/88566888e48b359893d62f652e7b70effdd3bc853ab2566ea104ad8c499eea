@@ -1,0 +1,21 @@
+mods/files-explorer/main.js
+  s_7b3e23e297f8c3::t_2f97c7172a7917 3,9,128,181,194,648-650,656,659-665,670-671,781-785,813,821-822,830-831
+mods/changes-readable/main.js
+  s_7b3e23e297f8c3::t_2f97c7172a7917 2,10,146,209,771-777,779,783,1379-1384,1394,1422-1424,1431-1432,1809-1813,1837,1857,1865-1866,1874-1875
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2588566888e48b359893d62f652e7b70effdd3bc853ab2566ea104ad8c499eea",
+  "prompts": {},
+  "sessions": {
+    "s_7b3e23e297f8c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c159-344f-79b1-a166-2abcb0a9055d",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
