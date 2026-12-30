@@ -1,0 +1,43 @@
+mods/sheet-tabs-readable/main.js
+  s_37dafcdf672ab3::t_bdf06f0a840601 10,292-294,311
+README.md
+  s_df07467460b745::t_7ecbad8a1cd5a2 81,83
+RECIPE.md
+  s_923a55a0b5fcc5::t_f9503e281664d2 17-18,34
+mods/agent-session-history/local-history.cjs
+  s_df07467460b745::t_35ce2d6a4e729b 11-28,31,33-59,115-121,124-126,131-156,222-224
+mods/agent-session-history/local-history.test.cjs
+  s_df07467460b745::t_658148607efa8f 10-12,38-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dd413e0312946a123a8b971b5975f4bbd41d7675b2368908afe05eb3cd71b8b9",
+  "prompts": {},
+  "sessions": {
+    "s_37dafcdf672ab3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bb39-c722-76b2-82b2-36aa05bcf058",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_923a55a0b5fcc5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "59d8a587-68b0-4876-9076-a5b6974eaa18",
+        "model": "unknown"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    },
+    "s_df07467460b745": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ec4c4871-cab1-4b59-b2fb-8562f571bde0",
+        "model": "unknown"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
