@@ -22,5 +22,21 @@ const assert = require("node:assert/strict");
 
   assert.equal(dirname("D:/repo/docs/a.md"), "D:/repo/docs");
   assert.equal(dirname("/home/u/a.md"), "/home/u");
+
+  const text = "# 目录😀\n\n前文\n\n~~~js\n\n# 代码\n~~~\n\n![截图](a.png)\n\n后文\n## 末尾";
+  for (const path of ["./markdown-images.js", "../changes-readable/markdown-images.js"]) {
+    const preview = await import(path);
+    const markdown = { text, parts: preview.segments(text) };
+    const items = [];
+    const target = preview.markdownFindTarget(markdown, { scroll_to_item: index => items.push(index) });
+    for (const word of ["目录", "前文", "代码", "截图", "后文", "末尾", "后文", "前文"]) {
+      target.select({ start: text.indexOf(word) });
+    }
+    assert.deepEqual(items, [0, 1, 2, 3, 4, 5, 4, 1], path);
+    assert.equal(markdown.blocks[3], markdown.parts[1]);
+    for (const block of markdown.blocks) {
+      if (block.kind === "text") assert.equal(text.slice(block.offset, block.offset + block.text.length), block.text);
+    }
+  }
   console.log("markdown-images ok");
 })();

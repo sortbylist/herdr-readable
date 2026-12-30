@@ -27,7 +27,7 @@ export function loadImages(parts, cache, on, cx) {
 export function markdownBody(parts, t, { id, find, onSelection, onImage, imageHeight = IMAGE_HEIGHT } = {}) {
   return v_flex().w_full().gap(10).children(parts.map(part => {
     if (part.kind === "text") {
-      const view = TextView.markdown(`${id}-${part.offset}`, part.text).w_full().raw_html(false).selectable(true);
+      const view = TextView.markdown(`${id}-${part.offset}`, part.text).w_full().flex_none().raw_html(false).selectable(true);
       if (onSelection) view.on_selection_change(onSelection);
       for (const { start, end, active } of find?.ranges(part.offset, part.offset + part.text.length, 1000) ?? []) {
         view.highlight_range(start - part.offset, end - part.offset, active ? t.blocked + "85" : t.blocked + "40");
@@ -35,7 +35,7 @@ export function markdownBody(parts, t, { id, find, onSelection, onImage, imageHe
       return view;
     }
     const loaded = part.image?.source;
-    const box = div().id(`${id}-image-${part.offset}`).w_full().min_h(0).rounded(6).overflow_hidden()
+    const box = div().id(`${id}-image-${part.offset}`).w_full().min_h(0).flex_none().rounded(6).overflow_hidden()
       .when(loaded && Boolean(onImage), el => el.cursor_pointer().hover(style => style.bg(t.hover))
         .accessibility_label(`View ${part.alt || part.path} full size`)
         .on_click((_e, cx) => onImage(loaded, part.alt || part.path, cx)));
