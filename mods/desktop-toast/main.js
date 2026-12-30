@@ -210,7 +210,9 @@ export default class DesktopToast extends View {
         }
         closeOverlay(p.overlay);
       } catch (error) {
-        console.warn(`desktop-toast: ${error}`);
+        const text = String(error?.message ?? error);
+        const missing = /pwsh/i.test(text) && /(?:cannot start\s+pwsh|ENOENT|program not found|not recognized|cannot find the file)/i.test(text);
+        console.warn(`desktop-toast: ${missing ? "PowerShell 7 is missing: pwsh.exe is not on PATH." : text}`);
       }
     });
   }

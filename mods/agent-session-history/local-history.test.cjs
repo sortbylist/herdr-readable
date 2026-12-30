@@ -29,6 +29,12 @@ assert.deepEqual(lookup({
   cwd: "D:\\somewhere", address: "tZZZ", created: 1, pid: 1,
 }), { state: "unbound" });
 
+// Missing address must safely return unbound without failing.
+assert.deepEqual(lookup({
+  argv: ["pwsh.exe", "-Command", "claude"],
+  cwd: "D:\\somewhere",
+}), { state: "unbound" });
+
 console.log("local-history: a terminal with no session to claim is left unbound");
 
 if (process.platform === "win32") {
@@ -50,9 +56,13 @@ if (process.platform === "win32") {
         }
       }
     `);
+    const brokenBin = join(root, "broken", "bin");
+    mkdirSync(brokenBin, { recursive: true });
+    writeFileSync(join(brokenBin, "pi.cmd"), "");
+    writeFileSync(join(brokenBin, "pi-launcher.js"), "");
     const result = spawnSync(process.execPath, [script, "pi"], {
       encoding: "utf8", timeout: 30000, windowsHide: true,
-      env: { ...process.env, PATH: `${bin};${join(process.env.SystemRoot, "System32")}` },
+      env: { ...process.env, PATH: `${brokenBin};${bin};${join(process.env.SystemRoot, "System32")}` },
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).sessions[0].id, "managed");

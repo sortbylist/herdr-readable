@@ -10,7 +10,6 @@ const base = fs.mkdtempSync(join(os.tmpdir(), "herdr-git-history-"));
 globalThis.historyTestExec = (command, args, { cwd }) => {
   const run = spawnSync(command, args, { cwd, encoding: "utf8" });
   if (run.error) throw run.error;
-  assert.equal(run.status, 0, run.stderr);
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 };
 registerHooks({
@@ -30,7 +29,11 @@ registerHooks({
     for (const format of ["sha1", "sha256"]) {
       const root = fs.mkdirSync(join(base, format), { recursive: true });
       const repo = { root };
-      const run = (...args) => globalThis.historyTestExec("git", args, { cwd: root });
+      const run = (...args) => {
+        const result = globalThis.historyTestExec("git", args, { cwd: root });
+        assert.equal(result.code, 0, result.stderr);
+        return result;
+      };
       run("init", "-q", "-b", "main", `--object-format=${format}`);
       const commit = message => {
         run("add", "--all");
@@ -56,7 +59,16 @@ registerHooks({
       assert.deepEqual((await git.log(repo, null, { grep: "history test" })).map(entry => entry.hash),
         entries.map(entry => entry.hash)); // Both commits are by that author.
       assert.deepEqual((await git.log(repo, null, { grep: entries[0].short })).map(entry => entry.hash), [entries[0].hash]);
+      assert.deepEqual((await git.log(repo, null, { grep: entries[0].hash })).map(entry => entry.hash), [entries[0].hash]);
+      assert.equal(typeof entries[0].commitTime, "number");
+      assert.ok(entries[0].commitTime > 0);
       assert.deepEqual(await git.log(repo, null, { grep: "nothing matches this" }), []);
+      // A hex-like English word still searches messages even if it looks like a short hash.
+      fs.writeFileSync(join(root, "cafe.txt"), "cafe\n");
+      commit("Visit cafe");
+      const cafeHits = await git.log(repo, null, { grep: "cafe" });
+      assert.ok(cafeHits.some(entry => entry.subject === "Visit cafe"));
+      run("reset", "-q", "--hard", "HEAD~1");
       // Every ref: a commit HEAD does not have is found all the same.
       run("checkout", "-q", "-b", "side");
       fs.writeFileSync(join(root, "side.txt"), "side\n");
@@ -107,7 +119,11 @@ registerHooks({
       // Without a first commit there is no HEAD to compare against.
       const blankRoot = fs.mkdirSync(join(base, `${format}-blank`), { recursive: true });
       const blank = { root: blankRoot };
-      const runBlank = (...args) => globalThis.historyTestExec("git", args, { cwd: blankRoot });
+      const runBlank = (...args) => {
+        const result = globalThis.historyTestExec("git", args, { cwd: blankRoot });
+        assert.equal(result.code, 0, result.stderr);
+        return result;
+      };
       runBlank("init", "-q", "-b", "main", `--object-format=${format}`);
       fs.writeFileSync(join(blankRoot, "new.txt"), "brand new\n");
       runBlank("add", "--all");

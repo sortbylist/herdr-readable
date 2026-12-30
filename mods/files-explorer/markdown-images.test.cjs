@@ -16,12 +16,14 @@ const assert = require("node:assert/strict");
   assert.equal(resolveImage("D:/repo", "https://e.com/a.png"), null);
   assert.equal(resolveImage("D:/repo", "data:image/png;base64,AA"), null);
 
-  // Indented, linked and titled block images are images; inside a fence and inline ones are not.
-  const doc = ["```", "![code](a.png)", "```", "  [![link](b.png)](x)", "inline ![c](c.png) here", "![t](d.png \"t\")"].join("\n");
+  // Indented, linked and titled block images are images; inside a fence (including nested fences) and inline ones are not.
+  const doc = ["````", "```", "![nested](n.png)", "```", "````", "```", "![code](a.png)", "```", "  [![link](b.png)](x)", "inline ![c](c.png) here", "![t](d.png \"t\")"].join("\n");
   assert.deepEqual(segments(doc, "D:/r").filter(p => p.kind === "image").map(p => p.src), ["b.png", "d.png"]);
 
   assert.equal(dirname("D:/repo/docs/a.md"), "D:/repo/docs");
   assert.equal(dirname("/home/u/a.md"), "/home/u");
+  assert.equal(dirname("README.md"), "");
+  assert.equal(resolveImage("", "a.png"), "a.png");
 
   const text = "# 目录😀\n\n前文\n\n~~~js\n\n# 代码\n~~~\n\n![截图](a.png)\n\n后文\n## 末尾";
   for (const path of ["./markdown-images.js", "../changes-readable/markdown-images.js"]) {

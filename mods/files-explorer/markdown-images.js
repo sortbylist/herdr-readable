@@ -11,12 +11,19 @@ export function resolveImage(dir, src) {
   let path = src.replace(/[?#].*$/, "");
   try { path = decodeURIComponent(path); } catch { /* keep the raw path */ }
   if (!path) return null;
-  return /^(?:[\\/]|[a-z]:[\\/])/i.test(path) ? path : `${dir}/${path}`;
+  return /^(?:[\\/]|[a-z]:[\\/])/i.test(path) ? path : (dir ? `${dir}/${path}` : path);
 }
 
 function imageOf(line) {
   const match = imageLine.exec(line) ?? linkedImageLine.exec(line);
   return match && { alt: match[1], src: match[2] };
+}
+
+function nextFence(fence, trimmed) {
+  const marker = fenceLine.exec(trimmed)?.[1];
+  if (!marker) return fence;
+  if (!fence) return marker;
+  return marker === trimmed && marker.startsWith(fence) ? null : fence;
 }
 
 // { kind: "text", text, offset } and { kind: "image", alt, src, path, offset }; offsets index the source.
@@ -29,10 +36,10 @@ export function segments(markdown, dir = "") {
     text = [];
   };
   for (const line of markdown.split("\n")) {
-    const marker = fenceLine.exec(line.trim());
-    let found = null;
-    if (marker) fence = fence === marker[1][0] ? null : fence ?? marker[1][0];
-    else if (!fence) found = imageOf(line.trim());
+    const trimmed = line.trim();
+    const updated = nextFence(fence, trimmed);
+    const found = updated === fence && !fence ? imageOf(trimmed) : null;
+    fence = updated;
     const path = found && resolveImage(dir, found.src);
     if (path) {
       flush();
@@ -63,9 +70,7 @@ export function previewBlocks(parts) {
       const trimmed = line.trim();
       if (!fence && trimmed && hasText && (/^#{1,6}(?:\s|$)/.test(line) ||
         (gap && !/^(?:\s|[-+*>]\s|\d+[.)]\s)/.test(line)))) flush();
-      const marker = fenceLine.exec(trimmed)?.[1];
-      if (marker && !fence) fence = marker;
-      else if (fence && marker === trimmed && marker.startsWith(fence)) fence = null;
+      fence = nextFence(fence, trimmed);
       hasText ||= Boolean(trimmed);
       gap = !trimmed;
       offset += line.length + 1;
@@ -83,4 +88,7 @@ export function markdownFindTarget(markdown, scroll) {
   } };
 }
 
-export const dirname = path => path.replace(/[\\/][^\\/]*$/, "");
+export const dirname = path => {
+  const match = /[\\/][^\\/]*$/.exec(path ?? "");
+  return match ? path.slice(0, match.index) : "";
+};

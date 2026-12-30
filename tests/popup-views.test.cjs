@@ -32,21 +32,27 @@ assert.match(diff, /when\(wrap, el => el\.overflow_y_scrollbar\(\)\)/);
 assert.match(diff, /when\(!wrap, el => el\.overflow_scrollbar\(\)\.mode\("always"\)\)/);
 assert.match(diff, /this\.renderRow\([^\n]+\)\s*\.when\(!wrap, el => el\.min_w\(width\)\)/);
 assert.doesNotMatch(git, /this\.openCommitPreview\(repo,/, "changes-readable: a History file row must not pass an undefined repo");
-assert.match(git, /openCommitPreview\(this\.historyRepo\(\)/, "changes-readable: a History file row resolves its repo");
+assert.match(git, /openCommitPreview\(this\.repoFor\(this\.history\.selected\?\.repoKey\)/, "changes-readable: a History file row resolves its repo");
 assert.match(git, /commit-open-popup[\s\S]{0,400}?cx, true\)/, "changes-readable: a History ↖ opens a popup");
+assert.match(git, /loadPopupMarkdown[\s\S]{0,600}?dirname\(`\$\{repo\.root\}\/\$\{path\}`\)/,
+  "changes-readable: History Markdown resolves local images against the repo root");
+assert.doesNotMatch(git, /\.when\(Boolean\(layer\) && this\.mode === "changes"/,
+  "changes-readable: History Markdown image layer also shows the back button");
 const layout = JSON.parse(fs.readFileSync(join(root, "layouts", "herdr-readable.json"), "utf8"));
 assert.deepEqual(layout.options.popup_views,
   { kind: "switch", label: "Open views in a popup",
     description: "Files, changes and commit files open in a large floating window instead of the side panel; drag it by its title bar, resize it from the bottom-right corner, and click outside it to close.",
     default: true });
 
-// The large preview is a floating window, not a centered dialog: only a window drags by its title
-// bar, stays where dropped, and keeps its spot under one key.
+// The large preview is a full-window dialog overlay with a movable, resizable panel inside it:
+// clicks outside the panel close it without reaching the view beneath, and the panel itself
+// lets text selection start normally.
 for (const name of mods) {
   const source = fs.readFileSync(join(root, "mods", name, "main.js"), "utf8");
-  assert.match(source, /openOverlay\(\{ mod: "[a-z-]+", kind: "window", frame: "none", key: POPUP_WINDOW[\s\S]{0,40}?width: 1, height: 1/,
-    `${name}: the popup covers the whole window so it can paint its own veil`);
+  assert.match(source, /openOverlay\(\{ mod: "[a-z-]+", kind: "dialog", frame: "none",[\s\S]{0,40}?width: 1, height: 1/,
+    `${name}: the popup covers the whole window as a frameless dialog`);
   assert.match(source, /cursor_nwse_resize/, `${name}: the popup has a corner resize grip`);
+  assert.match(source, /blocks: previewBlocks\(parts\)/, `${name}: Markdown preview precomputes blocks before find scrolls`);
   const popup = source.split("  renderPopup(cx) {")[1].split("\n  }")[0];
   const panel = popup.split("const panel = box")[1].split(".child(h_flex()")[0];
   const veil = popup.split("const root = div()")[1];
@@ -55,11 +61,6 @@ for (const name of mods) {
     `${name}: only left or right presses outside the panel close it without reaching the files`);
   assert.match(veil, /\.on_action\("overlay\.close"/, `${name}: the dialog handles Escape before closing`);
   assert.match(popup, /this\.drag = \{ move: true/, `${name}: the title bar moves the panel`);
-  // A bare window lets presses through to what is under it: the veil must take them and close.
-  assert.match(source, /\.id\("[a-z-]+"\)\.size_full\(\)\.relative\(\)[\s\S]{0,200}?\.bg\("#00000059"\)/,
-    `${name}: the root paints the veil`);
-  assert.match(source, /on_mouse_down\("right", \(_e, cx\) => \{ cx\.stop_propagation\(\); closeOverlay\(this\.overlay\); \}\)/,
-    `${name}: a right press outside the panel closes the popup instead of reaching the files`);
   // A move that arrives with no button held means the release happened off-window: end the drag.
   assert.match(source, /if \(event\.pressed_button !== "left"\) \{/, `${name}: a stranded drag ends`);
   // Each popup copy gets fresh props (its overlay id) and so its own localStorage; only shared()
@@ -110,6 +111,13 @@ for (const name of mods) {
   const preview = fs.readFileSync(join(root, "mods", name, "image-preview.js"), "utf8");
   assert.match(preview, /createHash\("sha256"\)\.update\(base64\)/, `${name}: the image cache hash is taken over text`);
   assert.doesNotMatch(preview, /update\(bytes/, `${name}: the image cache hash never sees the Buffer`);
+}
+
+// Keep the duplicated preview helpers in sync across both mods.
+for (const sharedFile of ["markdown-body.js", "markdown-images.js", "image-preview.js"]) {
+  const a = fs.readFileSync(join(root, "mods", "changes-readable", sharedFile), "utf8");
+  const b = fs.readFileSync(join(root, "mods", "files-explorer", sharedFile), "utf8");
+  assert.equal(a, b, `mods/changes-readable/${sharedFile} and mods/files-explorer/${sharedFile} must stay identical`);
 }
 
 console.log("popup views: option is live, both panels open popups from a click, History too");

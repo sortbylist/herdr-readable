@@ -6,7 +6,7 @@ import { ContentFind } from "./content-find.js";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
 import { imageCache, imagePath, ImageViewport, loadImage } from "./image-preview.js";
 import { loadImages, markdownBody } from "./markdown-body.js";
-import { dirname, markdownFindTarget, segments } from "./markdown-images.js";
+import { dirname, markdownFindTarget, previewBlocks, segments } from "./markdown-images.js";
 import { MAX_DEPTH, RESULT_ROWS, pathHit, pathTree, searchPaths } from "./path-search.js";
 import { listWindows } from "./powershell.js";
 
@@ -69,10 +69,9 @@ const searchContext = "ReadablePathSearch", searchAction = "herdr_readable_path_
 // A popup reads the same space the panel does; shared "herdr-readable.files-preview" says which file to show.
 const previewShared = "herdr-readable.files-preview";
 
-// The large preview: one full-window overlay of kind "window" that draws its own veil and a
-// panel inside it. The veil swallows presses outside the panel (closing it), so nothing under it
-// sees them and no menu can open above it; a press on the title bar moves the panel and the
-// bottom-right grip resizes it, both as plain view state, so the box follows the pointer.
+// The large preview: one full-window dialog overlay with a movable, resizable panel inside it.
+// Presses outside the panel close it without reaching the files beneath; the title bar moves the
+// panel and the bottom-right grip resizes it, both as plain view state, so the box follows the pointer.
 const POPUP_SIZE_KEY = "files.popup-size";
 // The panel's offset from centered, in layout px (0, 0 is the middle).
 const POPUP_AT_KEY = "files.popup-at";
@@ -210,7 +209,6 @@ export default class Files extends View {
       .child(div().absolute().bottom(7).right(3).w(5).h(1).bg(t.dim));
   }
 
-  // The popup's ↗: the same file, shown inline in the side panel.
   // The popup's ↘: the same file, shown inline in the side panel. The panel's copy does not render
   // while the panel is hidden, so it could not see the request; show the panel from here.
   openInPanel() {
@@ -624,7 +622,7 @@ export default class Files extends View {
         this.source = content;
         if (markdown) {
           const parts = segments(content, dirname(under(root, path)));
-          this.markdown = { text: content, truncated, parts };
+          this.markdown = { text: content, truncated, parts, blocks: previewBlocks(parts) };
           loadImages(parts, this.markdownImages, on, cx);
         }
         this.updateFindTarget();
@@ -646,7 +644,8 @@ export default class Files extends View {
 
   updateFindTarget() {
     if (this.preview && this.markdown) {
-      this.find.setTarget(this.markdown.text, markdownFindTarget(this.markdown, this.markdownScroll));
+      this.markdown.findTarget ??= markdownFindTarget(this.markdown, this.markdownScroll);
+      this.find.setTarget(this.markdown.text, this.markdown.findTarget);
     } else this.find.setEditor(this.code, this.source);
   }
 

@@ -39,7 +39,9 @@ registerHooks({
     // A junction keeps directory attributes even though it is a reparse point.
     fs.symlinkSync(real, join(base, "linked"), "junction");
 
-    const { listWindows } = await import("./powershell.js");
+    const { listWindows, powerShellError } = await import("./powershell.js");
+    assert.match(powerShellError(new Error("cannot start pwsh.exe: program not found")), /PowerShell 7 is missing/);
+    assert.equal(powerShellError(new Error("Cannot find path 'C:\\pwsh\\foo.png'")), "Cannot find path 'C:\\pwsh\\foo.png'");
     host.spawn = (command, args, options) => spawnSync(command, args, { ...options, encoding: "utf8", maxBuffer: 8 << 20 });
     const rows = await listWindows(base, null);
     const byName = Object.fromEntries(rows.map(row => [row.name, row]));

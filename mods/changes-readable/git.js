@@ -149,56 +149,60 @@ export async function show(repo, spec) {
   return git(repo, ["show", spec]);
 }
 
-// A commit hash, short or full: git resolves it as a revision.
-const HASH = /^[0-9a-f]{4,40}$/i;
+// A commit hash, short or full (SHA-1 or SHA-256): git resolves it as a revision.
+const HASH = /^[0-9a-f]{4,64}$/i;
 
-const LOG_FORMAT = "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%cd%x1f%s%x1f%P%x1f%D%x1f%B";
+const LOG_FORMAT = "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%cd%x1f%ct%x1f%s%x1f%P%x1f%D%x1f%B";
 
 // -z separates commits with NUL, so a multi-line body cannot be mistaken for a record.
 function readLog(stdout) {
   return stdout.split("\0").filter(Boolean).map((record) => {
-    const [hash, short, author, authorDate, commitDate, subject, parents, refs, body] = record.split("\x1f");
-    return { hash, short, author, authorDate, commitDate, subject, refs, parents: parents ? parents.split(" ").filter(Boolean) : [],
-      body: (body ?? "").replace(/\n$/, "") };
+    const [hash, short, author, authorDate, commitDate, commitTime, subject, parents, refs, body] = record.split("\x1f");
+    return { hash, short, author, authorDate, commitDate, commitTime: Number(commitTime) || 0, subject, refs,
+      parents: parents ? parents.split(" ").filter(Boolean) : [], body: (body ?? "").replace(/\n$/, "") };
   });
 }
 
 // Two searches in one list, newest first: a commit both searches found is one.
-function mergeLogs(first, second, limit) {
+function mergeLogs(first, second, limit, pinned = []) {
   const seen = new Set(), merged = [];
-  for (const commit of [...first, ...second]) {
+  for (const commit of [...pinned, ...first, ...second]) {
     if (seen.has(commit.hash)) continue;
     seen.add(commit.hash);
     merged.push(commit);
   }
-  merged.sort((a, b) => b.commitDate.localeCompare(a.commitDate));
-  return merged.slice(0, limit);
+  merged.sort((a, b) => (b.commitTime - a.commitTime) || b.commitDate.localeCompare(a.commitDate));
+  const page = merged.slice(0, limit);
+  for (const commit of pinned) {
+    if (!page.some(entry => entry.hash === commit.hash)) {
+      if (page.length >= limit) page.pop();
+      page.push(commit);
+    }
+  }
+  return page;
 }
 
 // One page of a repository's log. `grep` searches the message and the author; a hash is
-// looked up as the revision it names, and falls back to a text search where that hash is
-// unknown. `all` searches every ref.
+// also looked up as the revision it names and merged with text matches so hex-like words
+// (e.g. "cafe", "dead") still find messages and authors. `all` searches every ref.
 export async function log(repo, ref, { limit = 60, skip = 0, grep = null, all = false } = {}) {
   const base = ["log", "--no-color", "--no-show-signature", "-z"];
   const format = [LOG_FORMAT, "--date=format:%Y-%m-%d %H:%M"];
   const search = (extra) => [...base, `--max-count=${limit}`, "--fixed-strings", "--regexp-ignore-case",
     ...extra, ...(all ? ["--all"] : []), ...format];
-  // A hash names a commit: ask for it directly, and fall back to a text search where this
-  // repository does not know it.
-  if (grep && HASH.test(grep)) {
-    const hit = await git(repo, [...base, "--max-count=1", ...format, grep]);
-    if (hit.code === 0 && hit.stdout.trim()) return readLog(hit.stdout);
-  }
   if (grep) {
     // The message and the author are two searches: git reads a --grep and an --author as
     // "both must match", and one word should find either.
-    const [messages, authors] = await Promise.all([
+    const queries = [
       git(repo, search([`--grep=${grep}`])),
       git(repo, search([`--author=${grep}`])),
-    ]);
+    ];
+    if (HASH.test(grep)) queries.push(git(repo, [...base, "--max-count=1", ...format, grep]).catch(() => null));
+    const [messages, authors, exact] = await Promise.all(queries);
     const failure = [messages, authors].find(result => result.code !== 0);
     if (failure) throw new Error(failure.stderr || "git log failed");
-    return mergeLogs(readLog(messages.stdout), readLog(authors.stdout), limit);
+    const byHash = exact?.code === 0 && exact.stdout.trim() ? readLog(exact.stdout) : [];
+    return mergeLogs(readLog(messages.stdout), readLog(authors.stdout), limit, byHash);
   }
   const args = [...base, `--max-count=${limit}`];
   if (skip) args.push(`--skip=${skip}`);

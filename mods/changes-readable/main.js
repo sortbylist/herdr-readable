@@ -7,7 +7,7 @@ import { withInputPaste } from "./input-paste.js";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
 import { imageCache, imagePath, ImageViewport, loadImage } from "./image-preview.js";
 import { loadImages, markdownBody } from "./markdown-body.js";
-import { dirname, markdownFindTarget, segments } from "./markdown-images.js";
+import { dirname, markdownFindTarget, previewBlocks, segments } from "./markdown-images.js";
 import * as git from "./git.js";
 import { discover, nativeWindows } from "./repo-discovery.js";
 
@@ -30,12 +30,11 @@ const commitFileLabel = file => file.previous ? `${file.previous} → ${file.pat
 // Files, changes and commit files open in a popup centered on the Herdr window unless the layout
 // option is off. A click reads layoutOptions() itself, so it uses the current value whatever the
 // panel last rendered with.
-// A popup's ↗ asks the panel to show the same file inline; shared says which.
+// A popup's ↘ asks the panel to show the same file inline; shared says which.
 const previewShared = "herdr-readable.git-preview";
-// The popup is one full-window overlay of kind "window" that draws its own veil and a panel
-// inside it. The veil swallows presses outside the panel (closing it), so nothing under it sees
-// them and no menu can open above it; the title bar moves the panel and the corner grip resizes
-// it, both as plain view state, so the box follows the pointer.
+// The popup is one full-window dialog overlay with a movable, resizable panel inside it.
+// Presses outside the panel close it without reaching the view beneath; the title bar moves the
+// panel and the corner grip resizes it, both as plain view state, so the box follows the pointer.
 const POPUP_SIZE_KEY = "git.popup-size";
 // The panel's offset from centered, in layout px (0, 0 is the middle).
 const POPUP_AT_KEY = "git.popup-at";
@@ -126,7 +125,7 @@ function mergeCommits(list, extra) {
     seen.add(commit.hash);
     merged.push(commit);
   }
-  merged.sort((a, b) => b.commitDate.localeCompare(a.commitDate));
+  merged.sort((a, b) => ((b.commitTime ?? 0) - (a.commitTime ?? 0)) || b.commitDate.localeCompare(a.commitDate));
   return merged;
 }
 
@@ -204,7 +203,7 @@ export default class Git extends View {
     cx.timer.every(500, cx => { this.tick(cx); this.maybeLoadMore(cx); });
   }
 
-  // One popup at a time, over the whole window: the same key replaces the open one.
+  // Open the large preview dialog over the whole window.
   popup(repo, request) {
     openOverlay({ mod: "changes-readable", kind: "dialog", frame: "none",
       width: 1, height: 1,
@@ -287,10 +286,10 @@ export default class Git extends View {
       if (this.markdownToken !== token || !this.markdown) return;
       const text = result?.code === 0 ? result.stdout : null;
       const content = text === null ? null : text.replace(/\r\n/g, "\n").slice(0, 400000);
-      this.preview = text === null || text.includes("\0")
+      const parts = text === null || text.includes("\0") ? null : segments(content, dirname(`${repo.root}/${path}`));
+      this.preview = !parts
         ? { error: "Cannot preview this Markdown file" }
-        : { text: content, truncated: text.length > 400000,
-            parts: segments(content, dirname(path)) };
+        : { text: content, truncated: text.length > 400000, parts, blocks: previewBlocks(parts) };
       if (this.preview.parts) loadImages(this.preview.parts, this.markdownImages, repo.on, cx);
       this.updateFindTarget();
       cx.notify();
@@ -744,10 +743,10 @@ export default class Git extends View {
     }
     if (this.previewToken !== token || this.open !== selection || !this.markdown || key() !== this.spaceKey) return;
     const content = text === null ? null : text.replace(/\r\n/g, "\n").slice(0, 400000);
-    this.preview = text === null || text.includes("\0")
+    const parts = text === null || text.includes("\0") ? null : segments(content, dirname(`${repo.root}/${selection.path}`));
+    this.preview = !parts
       ? { error: "Cannot preview this Markdown file" }
-      : { text: content, truncated: text.length > 400000,
-          parts: segments(content, dirname(`${repo.root}/${selection.path}`)) };
+      : { text: content, truncated: text.length > 400000, parts, blocks: previewBlocks(parts) };
     if (this.preview.parts) loadImages(this.preview.parts, this.markdownImages, repo.on, cx);
     this.updateFindTarget();
     cx.notify();
@@ -893,11 +892,11 @@ export default class Git extends View {
         // refresh keeps the pick (or drops it when that commit left the history).
         const current = this.history.selected?.hash;
         const next = current ? this.history.commits.find((entry) => entry.hash === current) ?? null : null;
-        if (!next) {
+        if (!next && !this.history.file) {
           this.commitToken = this.refsToken = null;
           Object.assign(this.history, { selected: null, files: null, branches: null, tags: [] });
           this.closeHistoryFile();
-        } else {
+        } else if (next) {
           this.history.selected = next; // Same commit, fresher body and author data.
           this.loadCommitRefs(cx);
         }
@@ -1822,8 +1821,8 @@ export default class Git extends View {
         // Plain text, not a selectable TextView: a selectable one shows the I-beam over the title bar.
         .child(div().flex_1().min_w(0).overflow_hidden().tooltip(layer?.title || label)
           .child(div().truncate().text_size(11).text_color(t.dim).child(layer?.title || label)))
-        // Only the changes popup stacks a picture over its file; History shows the picture directly.
-        .when(Boolean(layer) && this.mode === "changes", (el) => el.child(action("git-popup-back", "workspace-chrome/chevron-left",
+        // A Markdown picture raises an image layer over the file in both Changes and History popups.
+        .when(Boolean(layer), (el) => el.child(action("git-popup-back", "workspace-chrome/chevron-left",
           "Back to the file", false, t, (_event, cx) => { this.imageLayer = null; this.imageViewport.reset(); cx.notify(); })))
         // The picture layer has no text: diff/preview, find and wrap mean nothing over it.
         .when(!layer, (el) => el.child(action("git-popup-find", "workspace-chrome/search", findLabel, this.find.open, t, (_event, cx) => this.find.toggle(cx))))

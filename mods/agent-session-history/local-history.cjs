@@ -54,6 +54,7 @@ function checkpointClaudeSession(input) {
 // The Claude Code CLI still knows which session an interactive process runs, and the
 // terminal's foreground process is that Claude Code.
 function claudeAgentSession(address) {
+  if (!address) return null;
   let pid;
   try {
     pid = JSON.parse(execFileSync("hc.exe", ["get", address, "--json"], {
@@ -65,9 +66,9 @@ function claudeAgentSession(address) {
   if (!pid) return null;
   try {
     const agents = JSON.parse(execFileSync("claude", ["agents", "--json"], {
-      encoding: "utf8", windowsHide: true, timeout: 8000,
+      encoding: "utf8", windowsHide: true, timeout: 8000, stdio: ["ignore", "pipe", "ignore"],
     }));
-    return agents.find(agent => agent.kind === "interactive" && agent.pid === pid) ?? null;
+    return Array.isArray(agents) ? agents.find(agent => agent.kind === "interactive" && agent.pid === pid) ?? null : null;
   } catch {
     return null;
   }
@@ -102,7 +103,9 @@ async function piSessions(folder) {
     let modules = join(directory, "node_modules");
     if (existsSync(join(directory, "pi-launcher.js"))) {
       const install = join(dirname(directory), "install");
-      const version = readFileSync(join(install, "current-version"), "utf8").trim();
+      const versionFile = join(install, "current-version");
+      if (!existsSync(versionFile)) continue;
+      const version = readFileSync(versionFile, "utf8").trim();
       if (!/^[0-9A-Za-z._+-]+$/.test(version) || version === "." || version === "..") {
         throw new Error("Invalid managed Pi version");
       }
