@@ -1,12 +1,12 @@
 // A lazy file browser for the active Space's starting folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, Input, InputState } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, Input, InputState, ScrollHandle } from "gpui-base";
 import { spaces, exec, readTextFile, watchFolder, theme, settings, window, props, layoutOptions, openOverlay, closeOverlay, run, shared, setShared } from "herdr";
 import { ContentFind } from "./content-find.js";
 import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
 import { imageCache, imagePath, ImageViewport, loadImage } from "./image-preview.js";
 import { loadImages, markdownBody } from "./markdown-body.js";
-import { dirname, segments } from "./markdown-images.js";
+import { dirname, markdownFindTarget, segments } from "./markdown-images.js";
 import { MAX_DEPTH, RESULT_ROWS, pathHit, pathTree, searchPaths } from "./path-search.js";
 import { listWindows } from "./powershell.js";
 
@@ -125,6 +125,7 @@ export default class Files extends View {
     this.popup = props()?.popup ?? null;
     this.imageViewport = new ImageViewport();
     this.markdownImages = new Map();
+    this.markdownScroll = ScrollHandle.new();
     this.handle = cx.focus_handle();
     this.find = new ContentFind(this.handle, cx);
     this.wrap = localStorage.getItem("files.wrap") === "true";
@@ -644,29 +645,30 @@ export default class Files extends View {
   }
 
   updateFindTarget() {
-    if (this.preview) this.find.setTarget(this.markdown?.text);
-    else this.find.setEditor(this.code, this.source);
+    if (this.preview && this.markdown) {
+      this.find.setTarget(this.markdown.text, markdownFindTarget(this.markdown, this.markdownScroll));
+    } else this.find.setEditor(this.code, this.source);
   }
 
   fileBody(t) {
     const prefix = this.popup ? "files-popup-markdown" : "files-markdown";
     if (this.preview && this.markdown) {
-      const { text, truncated, parts } = this.markdown;
+      const { text, truncated, parts, blocks } = this.markdown;
       if (!text) return div().p(12).text_color(t.dim).child("Empty Markdown file");
       return v_flex().flex_1().min_h(0).w_full().p(12)
-        .child(div().flex_1().min_h(0).w_full().overflow_y_scrollbar()
-          .child(markdownBody(parts, t, {
-            id: `${prefix}-${JSON.stringify([this.on, this.root, this.file])}`,
-            find: this.find,
-            // A picture opens the same popup with the picture on top: one window, not a second one.
-            onImage: (source, title, cx) => this.showImageLayer(source, title, cx),
-            imageHeight: popupImageHeight(this.popupMetrics()?.h),
-          })))
+        .child(markdownBody(blocks ?? parts, t, {
+          id: `${prefix}-${JSON.stringify([this.on, this.root, this.file])}`,
+          find: this.find,
+          // A picture opens the same popup with the picture on top: one window, not a second one.
+          onImage: (source, title, cx) => this.showImageLayer(source, title, cx),
+          imageHeight: popupImageHeight(this.popupMetrics()?.h),
+        }).id(prefix).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.markdownScroll))
         .when(truncated, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child("Markdown preview truncated")));
     }
     if (this.code) {
       const font = settings();
-      return Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0);
+      // The file is read-only: the pointer is the arrow, not a text caret.
+      return Editor.new(this.code).cursor_default().font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0);
     }
     if (this.image?.source) return div().flex_1().min_h(0)
       // In the popup the image is already large; in the panel a click opens the popup on it.
