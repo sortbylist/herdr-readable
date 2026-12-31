@@ -94,12 +94,12 @@ const storedPopupAt = () => {
 };
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 
-function headerAction(id, icon, label, t, onClick, active = false, spin = false) {
+function headerAction(id, icon, label, t, onClick, active = false, spin = false, iconSize = 15) {
   return div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
     .accessibility_label(label).tooltip(label)
     .text_color(active ? t.foreground : t.muted).when(active, el => el.bg(t.selected))
     .hover(style => style.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(onClick)
-    .child(svg(`mods/${icon}.svg`).size(15).when(spin, el => el.spin(900)));
+    .child(svg(`mods/${icon}.svg`).size(iconSize).when(spin, el => el.spin(900)));
 }
 
 async function directory(path, on) {
@@ -855,6 +855,9 @@ export default class Files extends View {
     const t = theme();
     const bare = props()?.bare === true;
     const searching = Boolean(this.pathSearch), hasQuery = searching && Boolean(this.pathInput.value().trim());
+    const folderName = this.root?.replace(/[/\\]+$/, "").split(/[/\\]/).at(-1) || this.root || "Files";
+    const treeAction = (id, icon, label, onClick, active = false, spin = false) =>
+      headerAction(id, icon, label, t, onClick, active, spin, 14);
     const panel = v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .track_focus(this.handle)
       .when(!this.file && Boolean(this.root), el => el.key_context(searchContext)
@@ -864,23 +867,26 @@ export default class Files extends View {
           else cx.propagate();
         }))
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
-      .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
+      .child(h_flex().h(bare ? 32 : 42).flex_none().px(this.file ? 14 : 10).gap(this.file ? 8 : 6).items_center()
         .when(!this.file, el => el.on_mouse_down("left", () => this.handle.focus()))
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
-        .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
-        .when(!this.file && Boolean(this.root), el => el.child(headerAction("files-search-paths", "workspace-chrome/search",
-          searching ? "Close search (Esc)" : "Search files and folders (Ctrl+F)", t,
-          (_e, cx) => searching ? this.closePathSearch(cx) : this.showPathSearch(cx), searching)))
+        .child((bare ? div().font_medium() : div().font_semibold())
+          .when(!this.file, el => el.flex_1().min_w(0).truncate().tooltip(this.root || "Files"))
+          .child(this.file ? "Files" : folderName))
+        .when(Boolean(this.file), el => el.child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file)))
+        .when(!this.file && Boolean(this.root), el => el.child(h_flex().flex_none().gap(2).items_center()
+          .child(treeAction("files-search-paths", "workspace-chrome/search",
+            searching ? "Close search (Esc)" : "Search files and folders (Ctrl+F)",
+            (_e, cx) => searching ? this.closePathSearch(cx) : this.showPathSearch(cx), searching))
+          .when(!searching && Boolean(this.entries.get("")?.some(entry => entry.dir)), group => group
+            .child(treeAction("files-expand-all", this.expansion ? "workspace-chrome/spinner" : "files-explorer/expand-all",
+              this.expansion ? "Expanding folders…" : "Expand all folders", (_e, cx) => this.expandAll(cx), false, Boolean(this.expansion)))
+            .child(treeAction("files-collapse-all", "files-explorer/collapse-all", "Collapse all folders", (_e, cx) => this.collapseAll(cx))))))
         .when(Boolean(this.file), el => el.child(headerAction("files-open-popup", "files-explorer/arrow-up-left",
           "Open in a popup", t, (_e, cx) => this.openPreview(this.file, cx, true))))
-        .when(Boolean(this.file), el => el.child(h_flex().flex_none().items_center().children(this.headerActions(t, cx))))
-        .when(!this.file && !searching && Boolean(this.entries.get("")?.some(entry => entry.dir)), el => el.child(h_flex().flex_none().items_center()
-          .child(headerAction("files-expand-all", this.expansion ? "workspace-chrome/spinner" : "files-explorer/expand-all",
-            this.expansion ? "Expanding folders…" : "Expand all folders", t, (_e, cx) => this.expandAll(cx), false, Boolean(this.expansion)))
-          .child(headerAction("files-collapse-all", "files-explorer/collapse-all", "Collapse all folders", t, (_e, cx) => this.collapseAll(cx))))))
+        .when(Boolean(this.file), el => el.child(h_flex().flex_none().items_center().children(this.headerActions(t, cx)))))
       .when(!this.file && searching, el => el.child(this.pathSearchBar(t)))
       .when(!this.file && hasQuery, el => el.child(this.pathResults(t)))
       .when(!this.file && !hasQuery, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar()

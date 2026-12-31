@@ -52,6 +52,8 @@ pwsh -NoProfile -File .\Update.ps1
 
 已在 Herdr App 0.1.21 和 Core 0.1.23 验证，需要 Git 和 PowerShell 7；本机会话列表还需要 Node.js。
 
+本机 Windows 的 Files 面板优先用 `PATH` 中的 Node.js 读取目录，加快展开速度。未安装 Node.js 时仍用 PowerShell 7。远端和 WSL 不受影响。
+
 macOS 用同一句话，只导入布局和 mod；PowerShell 脚本、更新和重启恢复只支持 Windows。
 
 ## Spaces

@@ -6,7 +6,7 @@ const { registerHooks } = require("node:module");
 const os = require("node:os");
 const { join } = require("node:path");
 
-const host = globalThis.herdrStub = {};
+const host = globalThis.herdrStub = { home: join(__dirname, "../..") };
 registerHooks({
   resolve(specifier, context, next) {
     return specifier === "herdr" ? { url: "herdr:stub", shortCircuit: true } : next(specifier, context);
@@ -15,6 +15,7 @@ registerHooks({
     if (url !== "herdr:stub") return next(url, context);
     return { format: "module", shortCircuit: true, source: `
       export const exec = async (...args) => globalThis.herdrStub.exec(...args);
+      export const appHome = () => globalThis.herdrStub.home;
       export const settings = () => ({});
       export const window = () => ({ platform: globalThis.herdrStub.platform });
     ` };
