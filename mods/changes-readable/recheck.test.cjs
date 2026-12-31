@@ -19,7 +19,7 @@ const state = {
 globalThis.__recheckTest = state;
 
 function stubElement(kind, extra = {}) {
-  const node = { kind, ...extra, children: [], handlers: {} };
+  const node = { kind, ...extra, children: [], handlers: {}, paddingRight: 0 };
   const proxy = new Proxy(node, {
     get(target, prop) {
       if (prop in target) return target[prop];
@@ -27,7 +27,11 @@ function stubElement(kind, extra = {}) {
       if (prop === "children") return (list) => { target.children.push(...list); return proxy; };
       if (prop === "when") return (cond, fn) => { if (cond) fn(proxy); return proxy; };
       if (prop === "on_click") return (fn) => { target.handlers.click = fn; return proxy; };
+      if (prop === "on_size_change") return (fn) => { target.handlers.resize = fn; return proxy; };
+      if (prop === "invisible") return () => { target.hidden = true; return proxy; };
+      if (prop === "left" || prop === "right") return (value) => { target[prop] = value; return proxy; };
       if (prop === "id") return (id) => { target.id = id; return proxy; };
+      if (prop === "pr") return (width) => { target.paddingRight = width; return proxy; };
       return () => proxy;
     },
   });
@@ -233,6 +237,32 @@ function deferred() {
     });
     view.tick(cx);
     await cx.flush();
+    const header = () => view.repoHeader(repoB, 0, themeObj, cx).children;
+    const actions = children => children.map(child => child.id).filter(id => typeof id === "string");
+    const checkBranch = () => {
+      const children = header();
+      assert.equal(children[1].children[1].hidden, true);
+      assert.deepEqual([children[2].left, children[2].right], [43, 6]);
+      assert.deepEqual(collectTexts(children[2]), ["main"]);
+    };
+    view.expandedRepos.delete("b");
+    view.repoHeader(repoB, 0, themeObj, cx).handlers.resize({ height: 46 }, cx);
+    checkBranch();
+    view.expandedRepos.add("b");
+    checkBranch();
+    const normal = header();
+    assert.deepEqual(actions(normal), ["git-stage-all-b"]);
+    assert.equal(normal[1].paddingRight, 28);
+    view.hoveredRepo = "b";
+    checkBranch();
+    const hovered = header();
+    assert.deepEqual(actions(hovered), ["git-repo-folders-b", "git-stage-all-b"]);
+    assert.equal(hovered[1].paddingRight, 0);
+    view.hoveredRepo = null;
+    view.repoHeader(repoB, 0, themeObj, cx).handlers.resize({ height: 30 }, cx);
+    assert.deepEqual(collectTexts(header()[1]), ["b", "main"]);
+    assert.equal(header()[1].children[1].hidden === true, false);
+
     const scanB = deferred();
     state.readRepoImpl = (repo) => repo.key === "b" ? scanB.promise : Promise.resolve({ files: [], total: 0, staged: 0, hasHead: true, limited: false, branch: "main" });
     view.refresh(cx, true);

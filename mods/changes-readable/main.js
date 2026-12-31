@@ -25,6 +25,7 @@ const POLL_MS = 60000, WATCH_LIMIT = 8, STATUS_CONCURRENCY = 2, MAX_DIFF_LINES =
 // History reads one page per repository: the merged list grows as the user scrolls. The same
 // count caps a search, where it counts matches per repository, not commits looked at.
 const HISTORY_PAGE = 60;
+const REPO_TEXT_LEFT = 43;
 const shorten = (line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line;
 const commitFileLabel = file => file.previous ? `${file.previous} → ${file.path}` : file.path;
 // Files, changes and commit files open in a popup centered on the Herdr window unless the layout
@@ -78,7 +79,7 @@ function findNode(node, id) {
   }
 }
 
-function action(id, icon, label, active, t, onClick, size = 24, press = false, spin = false) {
+function action(id, icon, label, active, t, onClick, size = 24, press = false, spin = false, iconSize = size - 9) {
   return div().id(id).size(size).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
     .accessibility_label(label).tooltip(label)
     .text_color(active ? t.foreground : t.muted).when(active, (el) => el.bg(t.selected))
@@ -86,7 +87,7 @@ function action(id, icon, label, active, t, onClick, size = 24, press = false, s
     // A press on a window control is the control's, not a drag of the window.
     .on_mouse_down("left", (event, cx) => { cx.stop_propagation(); if (press) onClick(event, cx); })
     .when(!press, (el) => el.on_click((event, cx) => onClick(event, cx)))
-    .child(svg(`mods/${icon}.svg`).size(size - 9).when(spin, (el) => el.spin(900)));
+    .child(svg(`mods/${icon}.svg`).size(iconSize).when(spin, (el) => el.spin(900)));
 }
 
 const escapeText = (text) => text.replace(/[!-\/:-@\[-`{-~]/g, "\\$&");
@@ -384,6 +385,7 @@ export default class Git extends View {
     this.open = null;
     this.expandedFolders = saved?.expandedFolders ?? new Map();
     this.expandedRepos = saved?.expandedRepos ?? new Set();
+    this.wrappedRepos = new Set();
     this.hoveredRepo = null;
     this.showLinked = localStorage.getItem(`git.linked.${space}`) === "true";
     this.reposInitialized = saved?.initialized ?? false;
@@ -537,7 +539,7 @@ export default class Git extends View {
     if (this.filter && !keys.has(this.filter)) this.filter = null;
     if (this.historyScope() !== previous) this.clearHistorySelection();
     for (const key of this.history.refs.keys()) if (!keys.has(key)) this.history.refs.delete(key);
-    for (const state of [this.status, this.expandedRepos, this.expandedFolders, this.rechecking]) {
+    for (const state of [this.status, this.expandedRepos, this.expandedFolders, this.rechecking, this.wrappedRepos]) {
       for (const repoKey of state.keys()) if (!keys.has(repoKey)) state.delete(repoKey);
     }
     if (this.open && !keys.has(this.open.key)) this.closePreview(cx);
@@ -1268,8 +1270,19 @@ export default class Git extends View {
     const closed = !this.expandedRepos.has(repo.key), staged = stagedCount(data);
     const rechecking = this.rechecking.has(repo.key);
     const canStage = !closed && !data?.limited && files.some(stageable);
-    return h_flex().id(`git-repo-${repo.key}`).h(30).flex_none().pl(6 + indent).pr(6).gap(6).items_center().rounded(6)
-      .cursor_pointer().tooltip(repo.root).accessibility_label(`${closed ? "Expand" : "Collapse"} ${repo.name}`)
+    const branch = data?.branch ?? repo.branch;
+    const showFolders = !closed && this.hoveredRepo === repo.key;
+    const wrapped = this.wrappedRepos.has(repo.key);
+    const branchLabel = () => div().truncate().text_ellipsis_middle().line_height("18px").text_size(11).text_color(t.muted).child(branch);
+    return h_flex().id(`git-repo-${repo.key}`).relative().min_h(30).flex_none().pl(6 + indent).pr(6).py(4).gap(6).items_start().rounded(6)
+      .on_size_change(({ height }, cx) => {
+        const twoLines = height / popupZoom() > 36;
+        if (twoLines === this.wrappedRepos.has(repo.key)) return;
+        if (twoLines) this.wrappedRepos.add(repo.key);
+        else this.wrappedRepos.delete(repo.key);
+        cx.notify();
+      })
+      .cursor_pointer().tooltip(`${repo.name} · ${branch}\n${repo.root}`).accessibility_label(`${closed ? "Expand" : "Collapse"} ${repo.name}`)
       .hover(style => style.bg(t.hover)).on_click((_event, cx) => {
         if (this.expandedRepos.delete(repo.key)) {
           this.rechecking.delete(repo.key);
@@ -1294,13 +1307,21 @@ export default class Git extends View {
         this.hoveredRepo = hovered ? repo.key : null;
         cx.notify();
       })
-      .child(svg(`mods/files/chevron-${closed ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim))
-      .child(svg(repo.kind === "submodule" ? "mods/workspace-chrome/layers.svg" : "mods/workspace-chrome/git-branch.svg")
-        .size(13).flex_none().text_color(t.muted))
-      .child(div().min_w(0).truncate().font_medium().child(repo.name))
-      .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(data?.branch ?? repo.branch))
-      .child(div().flex_1())
-      .when(!closed && !rechecking && Boolean(data && !data.error), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
+      .child(h_flex().h(22).flex_none().gap(6).items_center()
+        .child(svg(`mods/files/chevron-${closed ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim))
+        .child(svg(repo.kind === "submodule" ? "mods/workspace-chrome/layers.svg" : "mods/workspace-chrome/git-branch.svg")
+          .size(13).flex_none().text_color(t.muted)))
+      .child(h_flex().flex_1().min_w(0).flex_wrap().gap_x(6).items_center().pt(2).line_height("18px")
+        .when(!closed && !showFolders, el => el.pr(28))
+        .child(div().flex_none().max_w_full().truncate().font_medium().child(repo.name))
+        .child(branchLabel().flex_none().max_w_full().when(wrapped, el => el.invisible())))
+      .when(wrapped, el => el.child(branchLabel().absolute().left(REPO_TEXT_LEFT + indent).right(6).bottom(4)))
+      .when(showFolders,
+        el => el.child(action(`git-repo-folders-${repo.key}`,
+          this.allFoldersOpen(repo) ? "files-explorer/collapse-all" : "files-explorer/expand-all",
+          this.allFoldersOpen(repo) ? "Collapse this worktree's folders" : "Expand this worktree's folders", false, t,
+          (_event, cx) => { cx.stop_propagation(); this.toggleRepoFolders(repo, cx); }, 22)))
+      .when(!closed && !rechecking && Boolean(data && !data.error), el => el.child(div().flex_none().line_height("22px").text_size(11).text_color(t.dim)
         .child(String(data.total))))
       .when(canStage,
         el => el.child(action(`git-stage-all-${repo.key}`, "workspace-chrome/plus", "Stage files in this worktree", false, t,
@@ -1308,11 +1329,6 @@ export default class Git extends View {
             cx.stop_propagation();
             this.mutate(repo, () => git.stageAll(repo, files.filter(stageable).map(file => file.path)), cx);
           }, 22)))
-      .when(!closed && this.hoveredRepo === repo.key,
-        el => el.child(action(`git-repo-folders-${repo.key}`,
-          this.allFoldersOpen(repo) ? "files-explorer/collapse-all" : "files-explorer/expand-all",
-          this.allFoldersOpen(repo) ? "Collapse this worktree's folders" : "Expand this worktree's folders", false, t,
-          (_event, cx) => { cx.stop_propagation(); this.toggleRepoFolders(repo, cx); }, 22)))
       .when(!closed && staged > 0,
         el => el.child(action(`git-unstage-all-${repo.key}`, "workspace-chrome/minus", "Unstage all changes in this worktree", false, t,
           (_event, cx) => { cx.stop_propagation(); this.mutate(repo, () => git.unstageAll(repo), cx); }, 22)));
@@ -1343,7 +1359,7 @@ export default class Git extends View {
           .child(div().flex_1().min_w(0).truncate().child(folder.name)));
         if (!expanded) continue;
       }
-      const fileIndent = 43 + indent + Math.min(depth + 1, 8) * 16;
+      const fileIndent = REPO_TEXT_LEFT + indent + Math.min(depth + 1, 8) * 16;
       for (const entry of folder.files) rows.push(this.changeFileRow(repo, entry, fileIndent, t, cx));
       for (const child of [...folder.folders.values()].reverse()) stack.push({ folder: child, depth: depth + 1 });
     }
@@ -1688,8 +1704,9 @@ export default class Git extends View {
 
   filterChip(t, cx) {
     const current = this.filter && this.repoFor(this.filter);
-    const chip = div().id("git-filter").h(22).max_w(150).flex_none().flex().items_center().gap(4).px(6).rounded(5)
-      .cursor_pointer().hover((style) => style.bg(t.hover))
+    const label = current ? current.name : "All repositories";
+    const chip = div().id("git-filter").h(22).min_w(0).flex().items_center().gap(4).px(6).rounded(5)
+      .cursor_pointer().tooltip(label).hover((style) => style.bg(t.hover))
       .on_click((_event, cx) => {
         this.filterOpen = !this.filterOpen;
         if (this.filterOpen) {
@@ -1700,9 +1717,9 @@ export default class Git extends View {
         cx.notify();
       })
       .child(svg("mods/files/folder.svg").size(12).flex_none().text_color(t.dim))
-      .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(current ? current.name : "All repositories"))
+      .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(label))
       .child(svg("mods/files/chevron-down.svg").size(10).flex_none().text_color(t.dim));
-    return Popup.new("git-filter-menu", chip).anchor("top_left")
+    return Popup.new("git-filter-menu", chip).min_w(34).max_w(150).flex_shrink(1).anchor("top_left")
       .when(this.filterOpen, (el) => el.content(this.filterMenu(t, cx)));
   }
 
@@ -1933,6 +1950,7 @@ export default class Git extends View {
     this.acceptPreview(cx);
     this.tick(cx);
     const t = theme(), bare = props()?.bare === true;
+    const headerAction = (id, icon, label, onClick, spin = false) => action(id, icon, label, false, t, onClick, 24, false, spin, 14);
     const panel = v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, (el) => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .track_focus(this.handle)
@@ -1953,14 +1971,15 @@ export default class Git extends View {
         .child(this.modeButton("git-mode-history", "History", "history", t, cx))
         .child(div().flex_1())
         .child(this.filterChip(t, cx))
-        .child(action("git-refresh", "agent-session-history/refresh",
-          this.manualRefresh ? "Refreshing…" : "Refresh repositories", false, t, (_event, cx) => {
-            this.refresh(cx, true);
-            cx.notify();
-          }, 24, false, this.manualRefresh))
-        .when(this.mode === "changes", (el) => el
-          .child(action("git-expand-all", "files-explorer/expand-all", "Expand one level", false, t, (_event, cx) => this.setGroupsExpanded(true, cx)))
-          .child(action("git-collapse-all", "files-explorer/collapse-all", "Collapse all groups", false, t, (_event, cx) => this.setGroupsExpanded(false, cx)))))
+        .child(h_flex().flex_none().gap(2)
+          .child(headerAction("git-refresh", "agent-session-history/refresh",
+            this.manualRefresh ? "Refreshing…" : "Refresh repositories", (_event, cx) => {
+              this.refresh(cx, true);
+              cx.notify();
+            }, this.manualRefresh))
+          .when(this.mode === "changes", (el) => el
+            .child(headerAction("git-expand-all", "files-explorer/expand-all", "Expand one level", (_event, cx) => this.setGroupsExpanded(true, cx)))
+            .child(headerAction("git-collapse-all", "files-explorer/collapse-all", "Collapse all groups", (_event, cx) => this.setGroupsExpanded(false, cx))))))
       .child(this.mode === "changes" ? this.changesBody(t, cx) : this.historyBody(t, cx))
       .when(Boolean(this.note), (el) => el.child(div().flex_none().px(10).pb(8)
         .child(readableText("git-action-note", this.note, t, 11, t.ansi1))))
