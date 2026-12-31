@@ -1,0 +1,27 @@
+mods/changes-readable/main.js
+  s_deff6b7f8c89d5::t_b492eee1a407d9 28,388,542,1275-1284,1317-1318,1362
+  s_deff6b7f8c89d5::t_e2ae366a9d548b 1708,1722
+  s_deff6b7f8c89d5::t_62da78e20d210d 82,90,1273-1274,1285,1315-1316,1319-1323,1707,1709,1720,1953,1974-1982
+  s_deff6b7f8c89d5::t_405b3df37ff3c7 1310-1314,1324
+mods/changes-readable/recheck.test.cjs
+  s_deff6b7f8c89d5::t_405b3df37ff3c7 255,260
+  s_deff6b7f8c89d5::t_c5a79567e636b8 22
+  s_deff6b7f8c89d5::t_cd64665e23656c 34,240-241,253-254,256,258-259,261,265
+  s_deff6b7f8c89d5::t_57c0b9a8e51837 30-32,242-252,257,262-264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d3c45c91e2a2b9b02be1b9faae01ccf93a8205de530832cb29401f1d97ef3034",
+  "prompts": {},
+  "sessions": {
+    "s_deff6b7f8c89d5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca1a-94e1-7f61-bb41-d6d3d8d86891",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
