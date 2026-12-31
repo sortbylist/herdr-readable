@@ -25,7 +25,7 @@ const POLL_MS = 60000, WATCH_LIMIT = 8, STATUS_CONCURRENCY = 2, MAX_DIFF_LINES =
 // History reads one page per repository: the merged list grows as the user scrolls. The same
 // count caps a search, where it counts matches per repository, not commits looked at.
 const HISTORY_PAGE = 60;
-const REPO_TEXT_LEFT = 43;
+const REPO_TEXT_LEFT = 24, SUBMODULE_ICON_SPACE = 19;
 const shorten = (line) => line.length > 4000 ? `${line.slice(0, 4000)}… (line truncated)` : line;
 const commitFileLabel = file => file.previous ? `${file.previous} → ${file.path}` : file.path;
 // Files, changes and commit files open in a popup centered on the Herdr window unless the layout
@@ -1273,7 +1273,10 @@ export default class Git extends View {
     const branch = data?.branch ?? repo.branch;
     const showFolders = !closed && this.hoveredRepo === repo.key;
     const wrapped = this.wrappedRepos.has(repo.key);
-    const branchLabel = () => div().truncate().text_ellipsis_middle().line_height("18px").text_size(11).text_color(t.muted).child(branch);
+    const submodule = repo.kind === "submodule";
+    const branchLabel = () => h_flex().gap(2).items_center().line_height("18px").text_size(11).text_color(t.muted)
+      .child(svg("mods/workspace-chrome/git-branch.svg").size(11).flex_none())
+      .child(div().min_w(0).truncate().text_ellipsis_middle().child(branch));
     return h_flex().id(`git-repo-${repo.key}`).relative().min_h(30).flex_none().pl(6 + indent).pr(6).py(4).gap(6).items_start().rounded(6)
       .on_size_change(({ height }, cx) => {
         const twoLines = height / popupZoom() > 36;
@@ -1309,13 +1312,13 @@ export default class Git extends View {
       })
       .child(h_flex().h(22).flex_none().gap(6).items_center()
         .child(svg(`mods/files/chevron-${closed ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim))
-        .child(svg(repo.kind === "submodule" ? "mods/workspace-chrome/layers.svg" : "mods/workspace-chrome/git-branch.svg")
-          .size(13).flex_none().text_color(t.muted)))
+        .when(submodule, el => el.child(svg("mods/workspace-chrome/layers.svg").size(13).flex_none().text_color(t.muted))))
       .child(h_flex().flex_1().min_w(0).flex_wrap().gap_x(6).items_center().pt(2).line_height("18px")
         .when(!closed && !showFolders, el => el.pr(28))
         .child(div().flex_none().max_w_full().truncate().font_medium().child(repo.name))
         .child(branchLabel().flex_none().max_w_full().when(wrapped, el => el.invisible())))
-      .when(wrapped, el => el.child(branchLabel().absolute().left(REPO_TEXT_LEFT + indent).right(6).bottom(4)))
+      .when(wrapped, el => el.child(branchLabel().absolute()
+        .left(REPO_TEXT_LEFT + indent + (submodule ? SUBMODULE_ICON_SPACE : 0)).right(6).bottom(4)))
       .when(showFolders,
         el => el.child(action(`git-repo-folders-${repo.key}`,
           this.allFoldersOpen(repo) ? "files-explorer/collapse-all" : "files-explorer/expand-all",
@@ -1359,7 +1362,7 @@ export default class Git extends View {
           .child(div().flex_1().min_w(0).truncate().child(folder.name)));
         if (!expanded) continue;
       }
-      const fileIndent = REPO_TEXT_LEFT + indent + Math.min(depth + 1, 8) * 16;
+      const fileIndent = 43 + indent + Math.min(depth + 1, 8) * 16;
       for (const entry of folder.files) rows.push(this.changeFileRow(repo, entry, fileIndent, t, cx));
       for (const child of [...folder.folders.values()].reverse()) stack.push({ folder: child, depth: depth + 1 });
     }
@@ -1965,8 +1968,8 @@ export default class Git extends View {
       })
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(10).gap(6).items_center()
         .when(bare, (el) => el.text_size(12.5))
-        .when(!bare, (el) => el.border_b(1).border_color(t.border))
-        .child((bare ? div().font_medium() : div().font_semibold()).flex_none().child("Git"))
+        .when(!bare, (el) => el.border_b(1).border_color(t.border)
+          .child(div().font_semibold().flex_none().child("Git")))
         .child(this.modeButton("git-mode-changes", "Changes", "changes", t, cx))
         .child(this.modeButton("git-mode-history", "History", "history", t, cx))
         .child(div().flex_1())

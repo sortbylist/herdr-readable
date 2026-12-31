@@ -239,15 +239,22 @@ function deferred() {
     await cx.flush();
     const header = () => view.repoHeader(repoB, 0, themeObj, cx).children;
     const actions = children => children.map(child => child.id).filter(id => typeof id === "string");
+    const branchIcon = "mods/workspace-chrome/git-branch.svg";
     const checkBranch = () => {
       const children = header();
+      assert.equal(children[0].children.length, 1);
       assert.equal(children[1].children[1].hidden, true);
-      assert.deepEqual([children[2].left, children[2].right], [43, 6]);
+      assert.deepEqual([children[2].left, children[2].right], [24, 6]);
+      assert.equal(children[2].children[0].src, branchIcon);
       assert.deepEqual(collectTexts(children[2]), ["main"]);
     };
     view.expandedRepos.delete("b");
     view.repoHeader(repoB, 0, themeObj, cx).handlers.resize({ height: 46 }, cx);
     checkBranch();
+    const submodule = view.repoHeader({ ...repoB, kind: "submodule" }, 16, themeObj, cx).children;
+    assert.equal(submodule[0].children[1].src, "mods/workspace-chrome/layers.svg");
+    assert.equal(submodule[2].left, 59);
+    assert.equal(submodule[2].children[0].src, branchIcon);
     view.expandedRepos.add("b");
     checkBranch();
     const normal = header();
@@ -261,6 +268,7 @@ function deferred() {
     view.hoveredRepo = null;
     view.repoHeader(repoB, 0, themeObj, cx).handlers.resize({ height: 30 }, cx);
     assert.deepEqual(collectTexts(header()[1]), ["b", "main"]);
+    assert.equal(header()[1].children[1].children[0].src, branchIcon);
     assert.equal(header()[1].children[1].hidden === true, false);
 
     const scanB = deferred();
