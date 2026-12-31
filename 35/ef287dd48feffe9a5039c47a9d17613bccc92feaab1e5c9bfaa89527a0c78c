@@ -1,0 +1,32 @@
+RECIPE.md
+  s_deff6b7f8c89d5::t_67c1bc50cd10f0 40
+mods/files-explorer/list-directory.cjs
+  s_deff6b7f8c89d5::t_67c1bc50cd10f0 1-26
+README.md
+  s_deff6b7f8c89d5::t_67c1bc50cd10f0 55-56
+mods/files-explorer/powershell.js
+  s_deff6b7f8c89d5::t_67c1bc50cd10f0 1,25-35
+mods/files-explorer/main.js
+  s_deff6b7f8c89d5::t_c2880be5d12011 889
+  s_deff6b7f8c89d5::t_1a5591772bffae 97,102,858-860,870,875-886
+mods/files-explorer/powershell.test.cjs
+  s_deff6b7f8c89d5::t_606f540185d51c 24,40-41,44,49-55,57,63-86
+mods/files-explorer/path-search.test.cjs
+  s_deff6b7f8c89d5::t_ffd53b0610c0d6 9,18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "35ef287dd48feffe9a5039c47a9d17613bccc92feaab1e5c9bfaa89527a0c78c",
+  "prompts": {},
+  "sessions": {
+    "s_deff6b7f8c89d5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca1a-94e1-7f61-bb41-d6d3d8d86891",
+        "model": "group/smart-split"
+      },
+      "human_author": "李昌雄 <lichangxiong@rainbowcn.com>"
+    }
+  }
+}
