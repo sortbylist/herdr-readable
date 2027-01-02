@@ -1,8 +1,9 @@
 // Draws markdown segments from markdown-images.js: TextView for text, image() for
 // images, each clickable when the caller passes `onImage` (the preview popup's own layer).
-import { div, image } from "gpui-kit";
+import { div } from "gpui-kit";
 import { TextView, v_flex } from "gpui-base";
-import { loadImage } from "./image-preview.js";
+import { loadImage, previewPicture } from "./image-preview.js";
+import { fitPercent } from "./image-size.js";
 
 // Block images get a bounded box: laid out at their natural height, a big screenshot
 // leaves a huge empty block in the flow.
@@ -35,13 +36,22 @@ export function markdownBody(parts, t, { id, find, onSelection, onImage, imageHe
       return view;
     }
     const loaded = part.image?.source;
+    const size = part.image?.size;
+    const scale = size ? fitPercent(size, { width: part.imageWidth ?? size.width, height: imageHeight }) / 100 : 1;
     const box = div().id(`${id}-image-${part.offset}`).w_full().min_h(0).flex_none().rounded(6).overflow_hidden()
       .when(loaded && Boolean(onImage), el => el.cursor_pointer().hover(style => style.bg(t.hover))
         .accessibility_label(`View ${part.alt || part.path} full size`)
-        .on_click((_e, cx) => onImage(loaded, part.alt || part.path, cx)));
+        .on_click((_e, cx) => onImage({ ...part.image, path: part.path }, part.alt || part.path, cx)));
     return box.child(loaded
       ? div().w_full().h(imageHeight).flex().items_center().justify_center()
-        .child(image(loaded).max_w_full().max_h_full().accessibility_label(part.alt))
+        .when(Boolean(part.image.padding), el => el.id(`${id}-image-box-${part.offset}`).on_size_change(({ width }, cx) => {
+          if (width > 0 && part.imageWidth !== width) {
+            part.imageWidth = width;
+            cx.notify();
+          }
+        }))
+        .child(previewPicture(part.image).w(size.width * scale).h(size.height * scale)
+          .max_w_full().max_h_full().accessibility_label(part.alt))
       : div().p(10).text_size(12).text_color(t.dim).child(part.image?.error ?? (part.alt || part.path)));
   }));
 }

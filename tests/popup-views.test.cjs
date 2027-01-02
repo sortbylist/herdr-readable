@@ -18,12 +18,16 @@ for (const name of mods) {
 }
 
 const git = fs.readFileSync(join(root, "mods", "changes-readable", "main.js"), "utf8");
+const files = fs.readFileSync(join(root, "mods", "files-explorer", "main.js"), "utf8");
+assert.match(files, /\.child\(this\.file \? "Files" : folderName\)/);
+assert.match(files, /treeAction\("files-search-paths"/);
+assert.match(git, /this\.svgToggle\("git-popup-toggle-svg", t\)/);
 assert.match(git, /this\.markdownToggle\("git-toggle-preview", t\)/);
 assert.match(git, /this\.markdownToggle\("git-popup-toggle-preview", t\)/);
 assert.doesNotMatch(git, /action\("git-popup-(?:diff|markdown)"/);
 const popupButtons = git.match(/"git-popup-(?:find|wrap|toggle-preview|panel|close)"/g);
 assert.deepEqual(popupButtons, ["find", "wrap", "toggle-preview", "panel", "close"].map(name => `"git-popup-${name}"`));
-assert.match(git, /\.when\(!layer && !showingMarkdown, \(el\) => el\.child\(action\("git-popup-wrap"/);
+assert.match(git, /\.when\(!showingImage && !showingMarkdown, \(el\) => el\.child\(action\("git-popup-wrap"/);
 assert.doesNotMatch(git.slice(git.indexOf(String.fromCharCode(34)+"git-popup-find"+String.fromCharCode(34)), git.indexOf(String.fromCharCode(34)+"git-popup-toggle-preview"+String.fromCharCode(34))), /div\(\)/);
 assert.match(git, /markdownFindTarget\(preview, this\.markdownScroll\)/);
 assert.match(git, /markdownBody\(blocks \?\? parts, t,[\s\S]*?\.track_scroll\(this\.markdownScroll\)/);
@@ -61,6 +65,8 @@ for (const name of mods) {
     `${name}: only left or right presses outside the panel close it without reaching the files`);
   assert.match(veil, /\.on_action\("overlay\.close"/, `${name}: the dialog handles Escape before closing`);
   assert.match(popup, /this\.drag = \{ move: true/, `${name}: the title bar moves the panel`);
+  assert.match(popup, /\.text_ellipsis_middle\(\).*\.tooltip\(label\)\.child\(label\)/);
+  assert.match(popup, /popup-copy-path[\s\S]*?cx\.write_to_clipboard\(label\)/);
   // A move that arrives with no button held means the release happened off-window: end the drag.
   assert.match(source, /if \(event\.pressed_button !== "left"\) \{/, `${name}: a stranded drag ends`);
   // Each popup copy gets fresh props (its overlay id) and so its own localStorage; only shared()
@@ -76,8 +82,10 @@ for (const name of mods) {
     `${name}: showing in the panel is deferred out of render`);
   // One popup, not two: a Markdown picture raises a layer inside it, with a back button; the file
   // stays mounted underneath so coming back keeps its spot. Nothing opens the old image-viewer dialogs.
-  assert.match(source, /onImage: \(source, title, cx\) => this\.showImageLayer\(source, title, cx\)/,
+  assert.match(source, /onImage: \(asset, title, cx\) => this\.showImageLayer\(asset, title, cx\)/,
     `${name}: a Markdown picture opens in the same popup`);
+  assert.equal(source.match(/this\.imageViewport\.controls\(t\)/g)?.length, 2,
+    `${name}: panel and popup both offer zoom controls`);
   assert.match(source, /this\.imageLayer/,
     `${name}: the picture is a layer over the file`);
   assert.match(source, /"Back to the file"/, `${name}: the picture layer can go back`);
@@ -114,7 +122,7 @@ for (const name of mods) {
 }
 
 // Keep the duplicated preview helpers in sync across both mods.
-for (const sharedFile of ["markdown-body.js", "markdown-images.js", "image-preview.js"]) {
+for (const sharedFile of ["markdown-body.js", "markdown-images.js", "image-preview.js", "image-size.js", "explorer-row.js"]) {
   const a = fs.readFileSync(join(root, "mods", "changes-readable", sharedFile), "utf8");
   const b = fs.readFileSync(join(root, "mods", "files-explorer", sharedFile), "utf8");
   assert.equal(a, b, `mods/changes-readable/${sharedFile} and mods/files-explorer/${sharedFile} must stay identical`);

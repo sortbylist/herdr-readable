@@ -27,6 +27,7 @@ function stubElement(kind, extra = {}) {
       if (prop === "children") return (list) => { target.children.push(...list); return proxy; };
       if (prop === "when") return (cond, fn) => { if (cond) fn(proxy); return proxy; };
       if (prop === "on_click") return (fn) => { target.handlers.click = fn; return proxy; };
+      if (prop === "on_mouse_down") return (button, fn) => { target.handlers[button] = fn; return proxy; };
       if (prop === "on_size_change") return (fn) => { target.handlers.resize = fn; return proxy; };
       if (prop === "invisible") return () => { target.hidden = true; return proxy; };
       if (prop === "left" || prop === "right") return (value) => { target[prop] = value; return proxy; };
@@ -46,7 +47,7 @@ registerHooks({
     }
     if (specifier === "./git.js") return { url: "stub:git", shortCircuit: true };
     if (specifier === "./repo-discovery.js") return { url: "stub:discovery", shortCircuit: true };
-    if (["./content-find.js", "./diff-view.js", "./input-paste.js", "./explorer-row.js",
+    if (["./content-find.js", "./diff-view.js", "./input-paste.js",
       "./image-preview.js", "./markdown-body.js", "./markdown-images.js"].includes(specifier)) {
       return { url: `stub:${specifier.slice(2)}`, shortCircuit: true };
     }
@@ -98,13 +99,16 @@ registerHooks({
           };
           export const theme = () => ({ foreground: "#fff", muted: "#888", dim: "#666", hover: "#222", selected: "#333", border: "#444", ansi1: "#f00", ansi2: "#0f0", blocked: "#ff0", accent: "#0af", raised: "#111", popover: "#111", background: "#000", solid: "#0af", solid_foreground: "#fff" });
           export const settings = () => ({ font_size: 13, zoom: 1 });
-          export const window = () => ({ active: true });
+          export const window = () => ({ active: true, platform: "windows" });
           export const layout = () => ({ id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "changes" }] }] });
-          export const props = () => ({});
+          export const props = () => globalThis.__recheckTest.overlay?.props ?? {};
           export const pickFolder = async () => null;
           export const layoutOptions = () => ({ popup_views: true });
-          export const openOverlay = () => {};
-          export const closeOverlay = () => {};
+          export const openOverlay = options => { globalThis.__recheckTest.overlay = options; };
+          export const closeOverlay = () => { globalThis.__recheckTest.overlay = null; };
+          export const appHome = () => "";
+          export const notify = () => {};
+          export const exec = async () => ({ code: 0 });
           export const run = () => {};
           export const shared = () => null;
           export const setShared = () => {};
@@ -116,6 +120,7 @@ registerHooks({
         format: "module", shortCircuit: true,
         source: `
           export const readRepo = (...args) => globalThis.__recheckTest.readRepoImpl(...args);
+          export const diff = async () => ({ code: 0, stdout: "@@ -1 +1 @@\\n-old\\n+new" });
           export const addableRoots = () => [];
           export const log = async () => [];
         `,
@@ -139,11 +144,13 @@ registerHooks({
     if (url === "stub:input-paste.js") {
       return { format: "module", shortCircuit: true, source: "export const withInputPaste = (_id, _v, _i, el) => el;" };
     }
-    if (url === "stub:explorer-row.js") {
-      return { format: "module", shortCircuit: true, source: "export const canOpenExplorer = () => false; export const explorerMenu = () => {};" };
-    }
     if (url === "stub:image-preview.js") {
-      return { format: "module", shortCircuit: true, source: "export const imageCache = () => ({}); export const imagePath = () => false; export class ImageViewport { reset() {} } export const loadImage = async () => null;" };
+      return { format: "module", shortCircuit: true, source: `
+        export const imageCache = () => ({});
+        export const imagePath = path => /\\.(svg|png)$/i.test(path);
+        export class ImageViewport { reset() {} controls() { return globalThis.__stubElement("zoom"); } }
+        export const loadImage = async path => ({ source: path });
+      ` };
     }
     if (url === "stub:markdown-body.js") {
       return { format: "module", shortCircuit: true, source: "export const loadImages = () => {}; export const markdownBody = () => globalThis.__stubElement('md');" };
@@ -160,6 +167,8 @@ function makeCx() {
     focus_handle: () => ({ focus() {} }),
     timer: { every() {}, after() {} },
     notify() {},
+    stop_propagation() {},
+    write_to_clipboard(text) { state.clipboard = text; },
     sleep: () => Promise.resolve(),
     spawn(fn) { Promise.resolve().then(() => fn(cx)); },
     async flush(rounds = 6) {
@@ -175,6 +184,14 @@ function collectTexts(node, out = []) {
   if (typeof node.text === "string") out.push(node.text);
   for (const child of node.children ?? []) collectTexts(child, out);
   return out;
+}
+
+function findById(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = findById(child, id);
+    if (found) return found;
+  }
 }
 
 function deferred() {
@@ -386,7 +403,88 @@ function deferred() {
     assert.equal(view.rechecking.size, 0, "spaceViews must not restore rechecking");
   }
 
-  console.log("recheck: manual refresh, expand cooldown, silent poll, watch race, and space switch passed");
+  {
+    const cx = makeCx();
+    const view = new Git();
+    view.init({}, cx);
+    const svg = { path: "icon.SVG", letter: "M" };
+    const png = { path: "icon.png", letter: "M" };
+    view.reset(JSON.stringify({ cwd: "/ws", on: null, space: "sp1" }), "sp1");
+    view.repos = [repoA];
+    view.status.set(repoA.key, { files: [svg, png], hasHead: true });
+    view.pick(repoA.key, svg.path, cx);
+    await cx.flush();
+    assert.equal(view.image.source, "/ws/a/icon.SVG");
+    const toolbar = () => view.previewToolbar(themeObj, repoA, svg, cx).children;
+    const toggle = () => toolbar().find(button => button.id === "git-toggle-svg").handlers.click({}, cx);
+    assert.ok(toolbar().some(button => button.kind === "zoom"));
+    assert.ok(!toolbar().some(button => button.id === "git-find"));
+    toggle();
+    await cx.flush();
+    assert.match(view.diffSource, /\+new/);
+    assert.ok(toolbar().some(button => button.id === "git-find"));
+    assert.ok(!toolbar().some(button => button.kind === "zoom"));
+    toggle();
+    await cx.flush();
+    assert.equal(view.image.source, "/ws/a/icon.SVG");
+    toggle();
+    view.pick(repoA.key, png.path, cx);
+    await cx.flush();
+    assert.equal(view.image.source, "/ws/a/icon.png");
+    assert.ok(!view.previewToolbar(themeObj, repoA, png, cx).children.some(button => button.id === "git-toggle-svg"));
+  }
+
+  {
+    const { displayPath, explorerMenu } = await import("./explorer-row.js");
+    const cx = makeCx();
+    const view = new Git();
+    view.init({}, cx);
+    const repo = { ...repoA, root: "D:\\git\\project" };
+    const path = "D:\\git\\project\\docs\\图 1.svg";
+    assert.equal(displayPath("D:/git\\project/docs/./图 1.svg"), path);
+    assert.equal(displayPath("D:/"), "D:\\");
+    assert.equal(displayPath("//server/share/dir/../file"), "\\\\server\\share\\file");
+    assert.equal(displayPath("/home/dev/repo/../图 1.svg", "remote"), "/home/dev/图 1.svg");
+    assert.equal(displayPath("/tmp/dir/a\\b", "remote"), "/tmp/dir/a\\b");
+    const folder = { path: "docs", name: "docs", files: [], folders: new Map() };
+    view.status.set(repo.key, { files: [], tree: { files: [], folders: new Map([["docs", folder]]) } });
+    const row = view.repoBody(repo, 0, themeObj, cx).find(item => typeof item.id === "string" && item.id.startsWith("git-folder-"));
+    row.handlers.right({}, cx);
+    assert.deepEqual(state.overlay.props, { path: "D:\\git\\project\\docs", name: "docs", mode: "folder", explorer: true });
+    assert.ok(!view.expandedFolders.get(repo.key)?.has("docs"));
+    const file = { letter: "D", path: "docs/图 1.svg" };
+    view.changeFileRow(repo, { file, name: "图 1.svg" }, 0, themeObj, cx).handlers.right({}, cx);
+    assert.deepEqual(state.overlay.props, { path, name: "图 1.svg", mode: "parent", explorer: true });
+    const { default: ExplorerMenu } = await import("../explorer-menu/main.js");
+    const menu = new ExplorerMenu();
+    menu.init({}, cx);
+    assert.ok(findById(menu.render(), "open-in-explorer"));
+    findById(menu.render(), "copy-name").handlers.click({}, cx);
+    assert.equal(state.clipboard, "图 1.svg");
+    assert.equal(state.overlay, null);
+    explorerMenu("/home/dev/docs/图 1.svg", "file", "remote");
+    assert.equal(state.overlay.props.explorer, false);
+    assert.equal(state.overlay.props.name, "图 1.svg");
+    assert.equal(state.overlay.height, 74);
+    assert.ok(!findById(menu.render(), "open-in-explorer"));
+    findById(menu.render(), "copy-full-path").handlers.click({}, cx);
+    assert.equal(state.clipboard, "/home/dev/docs/图 1.svg");
+    assert.equal(state.overlay, null);
+    view.mode = "history";
+    view.popupRequest = { repo, file, commit: { short: "aabbccd", hash: "aabbccdd" } };
+    view.viewport = { width: 1200, height: 800 };
+    view.popupAt = { x: 0, y: 0 };
+    const popup = view.renderPopup(cx);
+    assert.ok(collectTexts(popup).includes(path));
+    assert.ok(collectTexts(popup).includes("aabbccd"));
+    const copy = findById(popup, "git-popup-copy-path");
+    copy.handlers.left({}, cx);
+    assert.ok(!view.drag);
+    copy.handlers.click({}, cx);
+    assert.equal(state.clipboard, path);
+  }
+
+  console.log("recheck: manual refresh, expand cooldown, silent poll, watch race, space switch, SVG preview and path menus passed");
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

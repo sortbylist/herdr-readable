@@ -4,7 +4,7 @@ import { spaces, readTextFile, watchFolder, theme, settings, window, layout, pro
 import { ContentFind } from "./content-find.js";
 import { DiffView } from "./diff-view.js";
 import { withInputPaste } from "./input-paste.js";
-import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
+import { displayPath, explorerMenu } from "./explorer-row.js";
 import { imageCache, imagePath, ImageViewport, loadImage } from "./image-preview.js";
 import { loadImages, markdownBody } from "./markdown-body.js";
 import { dirname, markdownFindTarget, previewBlocks, segments } from "./markdown-images.js";
@@ -18,6 +18,8 @@ function location() {
 const key = () => JSON.stringify(location());
 const countLines = (text) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
 const markdownPath = (path) => /\.(?:md|markdown|mdown|mkd)$/i.test(path ?? "");
+const svgPath = path => /\.svg$/i.test(path ?? "");
+const imagePreview = selection => imagePath(selection?.path) && !selection.svgDiff;
 const stagedCount = data => data?.staged ?? 0;
 const optionalWorktree = repo => repo?.kind === "linked" && !repo.explicit;
 const stageable = file => file.unstaged && !file.dir && !file.conflict;
@@ -159,12 +161,12 @@ export default class Git extends View {
       this.repos = [{ ...request.repo, kind: "main" }];
       this.aliases = [];
       this.status = new Map([[request.repo.key, { files: [request.file], hasHead: Boolean(request.hasHead), branch: request.repo.branch ?? "" }]]);
-      this.open = { key: request.repo.key, path: request.file.path };
+      this.open = { key: request.repo.key, path: request.file.path, svgDiff: request.svgDiff };
       this.history = { commits: [], selected: request.commit ?? null, files: null, file: request.file, tab: "files", branches: null, tags: [], ref: null, loading: false, error: null, at: 0 };
       this.markdown = Boolean(request.markdown);
       this.preview = this.image = this.note = null;
       // The pictures the opener already had decoded (panel → popup) and one asked to open on top.
-      this.markdownImages = new Map(Object.entries(request.images ?? {}).map(([path, source]) => [path, { source }]));
+      this.markdownImages = new Map(Object.entries(request.images ?? {}));
       this.imageLayer = request.image ?? null;
       if (request.mode === "history") {
         this.loadPopupDiff(cx);
@@ -214,9 +216,9 @@ export default class Git extends View {
 
   // A markdown image: the same popup, the picture over the file it came from. From the side panel
   // the popup is opened with the image on top; inside the popup the layer is just raised.
-  showImageLayer(source, title, cx) {
+  showImageLayer(asset, title, cx) {
     if (this.popupRequest) {
-      this.imageLayer = { source, title };
+      this.imageLayer = { ...asset, title };
       this.imageViewport.reset();
       cx?.notify();
       return;
@@ -224,7 +226,7 @@ export default class Git extends View {
     const repo = this.repoFor(this.open?.key), file = this.fileFor(this.open);
     if (!repo || !file) return;
     this.popup(repo, { mode: "changes", file: popupFile(file),
-      hasHead: Boolean(this.status.get(repo.key)?.hasHead), markdown: this.markdown, image: { source, title } });
+      hasHead: Boolean(this.status.get(repo.key)?.hasHead), markdown: this.markdown, image: { ...asset, title } });
   }
 
   // The corner grip: a press starts a resize; the overlay's mouse move and release finish it.
@@ -248,7 +250,8 @@ export default class Git extends View {
       return;
     }
     this.popup(repo, { mode: "changes", file: popupFile(file),
-      hasHead: Boolean(this.status.get(repo.key)?.hasHead), markdown: markdownPath(file.path) && this.markdown });
+      hasHead: Boolean(this.status.get(repo.key)?.hasHead), markdown: markdownPath(file.path) && this.markdown,
+      svgDiff: svgPath(file.path) && this.open?.path === file.path && this.open.key === repo.key && this.open.svgDiff });
   }
 
   // A click on a History file opens the same popup, showing that commit's diff.
@@ -304,7 +307,7 @@ export default class Git extends View {
   openInPanel() {
     const request = this.popupRequest;
     setShared(previewShared, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, mode: this.mode,
-      wrap: this.wrap, markdown: this.markdown, repo: request.repo, file: request.file,
+      wrap: this.wrap, markdown: this.markdown, svgDiff: this.open?.svgDiff, repo: request.repo, file: request.file,
       commit: request.commit, hasHead: request.hasHead, images: imageCache(this.markdownImages) });
     run("layout.select", { stack: "panel-body", child: "changes" });
     run("layout.show", { id: "panel" });
@@ -336,10 +339,10 @@ export default class Git extends View {
     } else {
       if (this.mode !== "changes") this.setMode("changes", cx);
       if (this.filter && this.filter !== request.repo.key) this.filter = null;
-      this.open = { key: request.repo.key, path: request.file.path };
+      this.open = { key: request.repo.key, path: request.file.path, svgDiff: request.svgDiff };
       this.preview = this.image = null;
       this.imageViewport.reset();
-      this.markdownImages = new Map(Object.entries(request.images ?? {}).map(([path, source]) => [path, { source }]));
+      this.markdownImages = new Map(Object.entries(request.images ?? {}));
       this.setLines([]);
       this.markdown = Boolean(request.markdown);
       // reloadPreview loads the Markdown itself once `this.markdown` is set; showing it here
@@ -698,7 +701,9 @@ export default class Git extends View {
     if (!repo || !file || file.dir) return;
     const token = this.previewToken = {};
     const current = () => this.previewToken === token && this.open === selection && key() === this.spaceKey;
-    if (imagePath(selection.path)) {
+    if (imagePreview(selection)) {
+      this.find.hide();
+      this.find.setTarget(undefined);
       cx.spawn(async cx => {
         try {
           if (file.letter === "D") throw new Error("This image was deleted");
@@ -1357,6 +1362,10 @@ export default class Git extends View {
           .hover((style) => style.bg(t.hover)).tooltip(folder.path)
           .accessibility_label(`${expanded ? "Collapse" : "Expand"} ${folder.path}`)
           .on_click((_event, cx) => this.toggleFolder(repo.key, folder.path, cx))
+          .on_mouse_down("right", (_event, cx) => {
+            cx.stop_propagation();
+            explorerMenu(`${repo.root}/${folder.path}`, "folder", repo.on);
+          })
           .child(svg(`mods/files/chevron-${expanded ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim))
           .child(svg("mods/files/folder.svg").size(14).flex_none().text_color(t.muted))
           .child(div().flex_1().min_w(0).truncate().child(folder.name)));
@@ -1422,10 +1431,10 @@ export default class Git extends View {
       .rounded(7).cursor_pointer().tooltip(file.sub ? `${file.path} (submodule)` : file.path)
       .when(selected, (row) => row.bg(t.selected))
       .hover((style) => style.bg(t.hover)).on_click((_event, cx) => this.openPreview(repo, file, cx))
-      .when(canOpenExplorer(target, repo.on), (row) => row.on_mouse_down("right", (_event, cx) => {
+      .on_mouse_down("right", (_event, cx) => {
         cx.stop_propagation();
-        explorerMenu(target, file.letter === "D" ? "parent" : "file");
-      }))
+        explorerMenu(target, file.letter === "D" ? "parent" : "file", repo.on);
+      })
       .child(div().w(14).flex_none().text_size(11).text_color(statusColor).child(file.letter))
       .when(file.staged, (row) => row.child(div().size(5).flex_none().rounded(3).bg(t.accent).tooltip("Staged")))
       .child(div().flex_1().min_w(0).truncate().child(name));
@@ -1437,8 +1446,21 @@ export default class Git extends View {
       (_event, cx) => this.showMarkdown(!this.markdown, cx));
   }
 
+  svgToggle(id, t) {
+    const diff = this.open.svgDiff;
+    return action(id, diff ? "workspace-chrome/file-text" : "workspace-chrome/git-compare",
+      diff ? "SVG preview" : "Show the diff", false, t, (_event, cx) => {
+        this.open.svgDiff = !diff;
+        this.imageViewport.reset();
+        this.setLines([]);
+        this.reloadPreview(cx);
+        cx.notify();
+      });
+  }
+
   previewToolbar(t, repo, file, cx) {
     const showingMarkdown = markdownPath(file.path) && this.markdown;
+    const showingImage = imagePreview(this.open);
     const findLabel = this.find.open ? "Close find (Esc)" : showingMarkdown ? "Find in preview (Ctrl+F)" : "Find in diff (Ctrl+F)";
     const label = `${repo.name} / ${file.path}`;
     return h_flex().flex_none().h(29).px(8).gap(4).items_center().border_b(1).border_color(t.border)
@@ -1447,9 +1469,11 @@ export default class Git extends View {
       .when(stageable(file), (el) => el.child(action("git-stage-file", "workspace-chrome/plus", "Stage file", false, t, (_event, cx) => this.stageSelection(cx))))
       .when(file.staged && !file.conflict, (el) => el.child(action("git-unstage-file", "workspace-chrome/minus", "Unstage file", false, t, (_event, cx) => this.unstageSelection(cx))))
       .when(markdownPath(file.path), (el) => el.child(this.markdownToggle("git-toggle-preview", t)))
+      .when(svgPath(file.path), (el) => el.child(this.svgToggle("git-toggle-svg", t)))
       .when(!file.dir, (el) => el.child(action("git-open-popup", "changes-readable/arrow-up-left", "Open in a popup", false, t, (_event, cx) => this.openPreview(repo, file, cx, true))))
-      .child(action("git-find", "workspace-chrome/search", findLabel, this.find.open, t, (_event, cx) => this.find.toggle(cx)))
-      .when(!showingMarkdown, (el) => el.child(action("git-wrap", "changes-readable/word-wrap",
+      .when(showingImage && Boolean(this.image?.source), el => el.child(this.imageViewport.controls(t)))
+      .when(!showingImage, el => el.child(action("git-find", "workspace-chrome/search", findLabel, this.find.open, t, (_event, cx) => this.find.toggle(cx))))
+      .when(!showingImage && !showingMarkdown, (el) => el.child(action("git-wrap", "changes-readable/word-wrap",
         this.wrap ? "Turn off word wrap" : "Turn on word wrap", this.wrap, t, (_event, cx) => {
           this.wrap = !this.wrap;
           this.diff.selectedRows.clear();
@@ -1466,8 +1490,8 @@ export default class Git extends View {
       return div().p(12).child(readableText("git-nested-repository-hint",
         "This folder is a separate Git repository. Its changes appear in their own group. Use Add repository… to include it if needed.", t));
     }
-    if (imagePath(selection.path)) {
-      if (this.image?.source) return this.imageViewport.render(this.image.source, t,
+    if (imagePreview(selection)) {
+      if (this.image?.source) return this.imageViewport.render(this.image, t,
         // In the popup the image is already large; in the panel a click opens the popup on it.
         this.popupRequest ? null : () => this.openPreview(this.repoFor(selection.key), this.fileFor(selection), null, true));
       return div().p(12).child(readableText("git-image-status", this.image?.error ?? "Loading image…", t, size));
@@ -1480,7 +1504,7 @@ export default class Git extends View {
             id: `git-markdown-${JSON.stringify([selection.key, selection.path])}`,
             find: this.find,
             // A picture opens the same popup with the picture on top: one window, not a second one.
-            onImage: (source, title, cx) => this.showImageLayer(source, title, cx),
+            onImage: (asset, title, cx) => this.showImageLayer(asset, title, cx),
             imageHeight: popupImageHeight(this.popupRequest ? this.popupMetrics()?.h : null),
             onSelection: (content, cx) => { if (content?.text) cx.write_to_clipboard(content.text); },
           }).id(this.popupRequest ? "git-popup-markdown" : "git-markdown")
@@ -1673,6 +1697,11 @@ export default class Git extends View {
     return h_flex().id(`git-commit-file-${file.path}`).h(24).flex_none().pl(20).pr(8).gap(6).items_center().rounded(5)
       .cursor_pointer().tooltip(label).hover((style) => style.bg(t.hover))
       .on_click((_event, cx) => this.openCommitPreview(this.repoFor(this.history.selected?.repoKey), this.history.selected, file, cx))
+      .on_mouse_down("right", (_event, cx) => {
+        cx.stop_propagation();
+        const repo = this.repoFor(this.history.selected?.repoKey);
+        if (repo) explorerMenu(`${repo.root}/${file.path}`, file.letter === "D" ? "parent" : "file", repo.on);
+      })
       .child(div().w(12).flex_none().text_size(11).text_color(color).child(file.letter))
       .child(div().flex_1().min_w(0).truncate().text_size(11).child(label));
   }
@@ -1835,10 +1864,11 @@ export default class Git extends View {
   renderPopup(cx) {
     const t = theme(), size = settings().font_size, request = this.popupRequest;
     const file = request.file, showingMarkdown = this.markdown && markdownPath(file.path);
-    const label = `${request.repo.name ?? request.repo.root} / ${this.mode === "history" ? commitFileLabel(file) : file.path}`;
+    const label = displayPath(this.imageLayer?.path ?? `${request.repo.root}/${file.path}`, request.repo.on);
     const findLabel = this.find.open ? "Close find (Esc)" : showingMarkdown ? "Find in preview (Ctrl+F)" : "Find in diff (Ctrl+F)";
     const box = this.popupMetrics();
     const layer = this.imageLayer;
+    const showingImage = layer || (this.mode !== "history" && imagePreview(this.open));
 
     // Event positions and the measured overlay are window px; element styles are layout px.
     const track = (event, cx) => {
@@ -1876,14 +1906,19 @@ export default class Git extends View {
         })
         .child(div().font_medium().flex_none().child(this.mode === "history" ? "History" : "Git"))
         // Plain text, not a selectable TextView: a selectable one shows the I-beam over the title bar.
-        .child(div().flex_1().min_w(0).overflow_hidden().tooltip(layer?.title || label)
-          .child(div().truncate().text_size(11).text_color(t.dim).child(layer?.title || label)))
+        .when(this.mode === "history", (el) => el.child(div().flex_none().text_size(11).text_color(t.dim)
+          .tooltip(request.commit.hash).child(request.commit.short)))
+        .child(div().min_w(0).truncate().text_ellipsis_middle().text_size(11).text_color(t.dim).tooltip(label).child(label))
+        .child(action("git-popup-copy-path", "explorer-menu/copy", "Copy Full Path", false, t,
+          (_event, cx) => cx.write_to_clipboard(label)))
+        .child(div().flex_1())
         // A Markdown picture raises an image layer over the file in both Changes and History popups.
         .when(Boolean(layer), (el) => el.child(action("git-popup-back", "workspace-chrome/chevron-left",
           "Back to the file", false, t, (_event, cx) => { this.imageLayer = null; this.imageViewport.reset(); cx.notify(); })))
         // The picture layer has no text: diff/preview, find and wrap mean nothing over it.
-        .when(!layer, (el) => el.child(action("git-popup-find", "workspace-chrome/search", findLabel, this.find.open, t, (_event, cx) => this.find.toggle(cx))))
-        .when(!layer && !showingMarkdown, (el) => el.child(action("git-popup-wrap", "changes-readable/word-wrap",
+        .when(Boolean(layer || this.image?.source), el => el.child(this.imageViewport.controls(t)))
+        .when(!showingImage, (el) => el.child(action("git-popup-find", "workspace-chrome/search", findLabel, this.find.open, t, (_event, cx) => this.find.toggle(cx))))
+        .when(!showingImage && !showingMarkdown, (el) => el.child(action("git-popup-wrap", "changes-readable/word-wrap",
           this.wrap ? "Turn off word wrap" : "Turn on word wrap", this.wrap, t, (_event, cx) => {
             this.wrap = !this.wrap;
             (this.mode === "history" ? this.historyDiff : this.diff).selectedRows.clear();
@@ -1891,6 +1926,7 @@ export default class Git extends View {
             cx.notify();
           })))
         .when(!layer && markdownPath(file.path), (el) => el.child(this.markdownToggle("git-popup-toggle-preview", t)))
+        .when(!layer && this.mode !== "history" && svgPath(file.path), (el) => el.child(this.svgToggle("git-popup-toggle-svg", t)))
         .child(action("git-popup-panel", "changes-readable/arrow-down-right", "Show in the side panel", false, t, () => this.openInPanel()))
         .child(action("git-popup-close", "workspace-chrome/x", "Close (Esc)", false, t, () => closeOverlay(this.overlay))))
       .when(this.find.open, (el) => el.child(this.find.render("git-popup-find-bar", t)
@@ -1905,7 +1941,7 @@ export default class Git extends View {
         // Inside the body, so the title bar's back button stays clickable above it.
         .when(Boolean(layer), (el) => el.child(div().absolute().inset_0().bg(t.background)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(this.imageViewport.render(layer.source, t)))))
+          .child(this.imageViewport.render(layer, t)))))
       .when(Boolean(this.note), (el) => el.child(div().flex_none().px(12).pb(8)
         .child(readableText("git-popup-note", this.note, t, 11, t.ansi1))))
       .when(Boolean(box), (el) => el.child(this.resizeGrip(t)));
@@ -1939,7 +1975,7 @@ export default class Git extends View {
         cx.notify();
       })
       .when(Boolean(panel), (el) => el.child(panel));
-    return this.find.bind(root, cx => this.find.show(cx));
+    return this.find.bind(root, cx => { if (!showingImage) this.find.show(cx); });
   }
 
   // Where a finished drag leaves the panel: remembered across popups.

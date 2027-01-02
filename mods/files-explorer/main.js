@@ -3,7 +3,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState, ScrollHandle } from "gpui-base";
 import { spaces, exec, readTextFile, watchFolder, theme, settings, window, props, layoutOptions, openOverlay, closeOverlay, run, shared, setShared } from "herdr";
 import { ContentFind } from "./content-find.js";
-import { canOpenExplorer, explorerMenu } from "./explorer-row.js";
+import { displayPath, explorerMenu } from "./explorer-row.js";
 import { imageCache, imagePath, ImageViewport, loadImage } from "./image-preview.js";
 import { loadImages, markdownBody } from "./markdown-body.js";
 import { dirname, markdownFindTarget, previewBlocks, segments } from "./markdown-images.js";
@@ -183,16 +183,16 @@ export default class Files extends View {
 
   // A markdown image: the same popup, the picture over the file it came from. From the side panel
   // the popup is opened with the image on top; inside the popup the layer is just raised.
-  showImageLayer(source, title, cx) {
+  showImageLayer(asset, title, cx) {
     if (this.popup) {
-      this.imageLayer = { source, title };
+      this.imageLayer = { ...asset, title };
       this.imageViewport.reset();
       cx?.notify();
       return;
     }
     openOverlay({ mod: "files-explorer", kind: "dialog", frame: "none", width: 1, height: 1,
       props: { popup: { path: this.file, root: this.root, on: this.on,
-        images: imageCache(this.markdownImages), image: { source, title } } } });
+        images: imageCache(this.markdownImages), image: { ...asset, title } } } });
   }
 
   // The bottom-right grip: a press starts a resize; the overlay's mouse move and release finish it.
@@ -597,7 +597,7 @@ export default class Files extends View {
     this.markdown = null;
     this.preview = false;
     this.imageViewport.reset();
-    this.markdownImages = new Map(Object.entries(images ?? {}).map(([at, source]) => [at, { source }]));
+    this.markdownImages = new Map(Object.entries(images ?? {}));
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
     const request = this.fileRequest = {};
@@ -659,7 +659,7 @@ export default class Files extends View {
           id: `${prefix}-${JSON.stringify([this.on, this.root, this.file])}`,
           find: this.find,
           // A picture opens the same popup with the picture on top: one window, not a second one.
-          onImage: (source, title, cx) => this.showImageLayer(source, title, cx),
+          onImage: (asset, title, cx) => this.showImageLayer(asset, title, cx),
           imageHeight: popupImageHeight(this.popupMetrics()?.h),
         }).id(prefix).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.markdownScroll))
         .when(truncated, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child("Markdown preview truncated")));
@@ -671,7 +671,7 @@ export default class Files extends View {
     }
     if (this.image?.source) return div().flex_1().min_h(0)
       // In the popup the image is already large; in the panel a click opens the popup on it.
-      .child(this.imageViewport.render(this.image.source, t,
+      .child(this.imageViewport.render(this.image, t,
         this.popup ? null : () => this.openPreview(this.file, null, true)));
     return div().p(12).text_color(t.dim).child(this.fileError || "Loading file…");
   }
@@ -689,10 +689,10 @@ export default class Files extends View {
       .when(!result, row => row.on_click(click))
       .when(!result && path === this.selected, row => row.bg(t.selected))
       .when(result, row => row.tooltip(path))
-      .when(canOpenExplorer(target, this.on), row => row.on_mouse_down("right", (_event, cx) => {
+      .on_mouse_down("right", (_event, cx) => {
         cx.stop_propagation();
-        explorerMenu(target, entry.dir ? "folder" : "file");
-      }))
+        explorerMenu(target, entry.dir ? "folder" : "file", this.on);
+      })
       .child(arrow ?? (entry.dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none()))
       .child(label);
   }
@@ -749,7 +749,7 @@ export default class Files extends View {
   // and no menu opens above it. The title bar moves the panel and the corner grip resizes it.
   renderPopup(cx) {
     const t = theme();
-    const label = this.file ? `${this.popup.root} / ${this.file}` : "";
+    const label = displayPath(this.imageLayer?.path ?? under(this.popup.root, this.file), this.on);
     const box = this.popupMetrics();
     // The picture over the file it came from: the file stays mounted under it, so coming back keeps
     // the spot and the find highlights.
@@ -790,11 +790,14 @@ export default class Files extends View {
             ax: this.popupAt.x, ay: this.popupAt.y };
         })
         .child(div().font_medium().flex_none().child("Files"))
-        .child(div().flex_1().min_w(0).overflow_hidden().tooltip(layer?.title || label)
-          .child(div().truncate().text_size(12).text_color(t.dim).child(layer?.title || label)))
+        .child(div().min_w(0).truncate().text_ellipsis_middle().text_size(12).text_color(t.dim).tooltip(label).child(label))
+        .child(headerAction("files-popup-copy-path", "explorer-menu/copy", "Copy Full Path", t,
+          (_event, cx) => cx.write_to_clipboard(label)))
+        .child(div().flex_1())
         .when(Boolean(layer), el => el.child(headerAction("files-popup-back", "workspace-chrome/chevron-left",
           "Back to the file", t, (_e, cx) => { this.imageLayer = null; this.imageViewport.reset(); cx.notify(); })))
         // The picture layer has no text: find, wrap and source/preview mean nothing over it.
+        .when(Boolean(layer || this.image?.source), el => el.child(this.imageViewport.controls(t)))
         .when(!layer, el => el.children(this.headerActions(t, cx, "files-popup")))
         .child(headerAction("files-popup-panel", "files-explorer/arrow-down-right", "Show in the side panel", t, () => this.openInPanel()))
         .child(headerAction("files-popup-close", "workspace-chrome/x", "Close (Esc)", t, () => closeOverlay(this.overlay))))
@@ -806,7 +809,7 @@ export default class Files extends View {
         .child(this.fileBody(t))
         .when(Boolean(layer), el => el.child(div().absolute().inset_0().bg(t.background)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(this.imageViewport.render(layer.source, t))))
+          .child(this.imageViewport.render(layer, t))))
         .child(this.resizeGrip(t)));
     const root = div().id("files-popup").size_full().relative()
       .track_focus(this.handle)
@@ -838,7 +841,7 @@ export default class Files extends View {
         cx.notify();
       })
       .when(Boolean(panel), el => el.child(panel));
-    return this.find.bind(root, cx => this.find.show(cx));
+    return this.find.bind(root, cx => { if (!layer && this.code) this.find.show(cx); });
   }
 
   // Where a finished drag leaves the panel: remembered across popups.
@@ -876,6 +879,7 @@ export default class Files extends View {
           .when(!this.file, el => el.flex_1().min_w(0).truncate().tooltip(this.root || "Files"))
           .child(this.file ? "Files" : folderName))
         .when(Boolean(this.file), el => el.child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file)))
+        .when(Boolean(this.image?.source), el => el.child(this.imageViewport.controls(t)))
         .when(!this.file && Boolean(this.root), el => el.child(h_flex().flex_none().gap(2).items_center()
           .child(treeAction("files-search-paths", "workspace-chrome/search",
             searching ? "Close search (Esc)" : "Search files and folders (Ctrl+F)",

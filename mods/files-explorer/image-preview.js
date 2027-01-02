@@ -1,10 +1,11 @@
-import { div, image } from "gpui-kit";
-import { Button, h_flex, v_flex } from "gpui-base";
+import { div, image, svg } from "gpui-kit";
+import { Button, h_flex } from "gpui-base";
 import { Buffer } from "buffer";
 import { createHash } from "crypto";
-import { exists, mkdir, readdir, unlink, writeFile } from "fs/promises";
+import { exists, mkdir, readFile, readdir, unlink, writeFile } from "fs/promises";
 import { appHome, exec, settings, window } from "herdr";
 import { execPS } from "./powershell.js";
+import { bitmapSize, fitPercent, paddedWebp, percentLabel, scaledSvg, svgSize, WEBP_PADDING } from "./image-size.js";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const CACHE = "data/herdr-readable-image-previews";
@@ -19,7 +20,7 @@ try {
 const UNIX_READ = 'test -f "$1" && head -c "$2" < "$1" | base64';
 const quote = text => `'${text.replace(/['‘’‚‛]/g, "$&$&")}'`;
 
-export const imagePath = path => /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(path ?? "");
+export const imagePath = path => /\.(?:png|jpe?g|webp|gif|bmp|svg)$/i.test(path ?? "");
 
 async function readImage(path, on) {
   const readWindows = () => execPS(["-NoProfile", "-NonInteractive", "-Command", `$file = ${quote(path)}\n${WINDOWS_READ}`], { on });
@@ -48,7 +49,7 @@ export async function loadImage(path, on, previous) {
   const base64 = result.stdout.replace(/\s/g, "");
   const bytes = Buffer.from(base64, "base64");
   if (bytes.length > MAX_BYTES) throw new Error("Image exceeds the 5 MiB preview limit");
-  const extension = format(bytes);
+  const extension = /\.svg$/i.test(path) ? "svg" : format(bytes);
   if (!extension) throw new Error("Unrecognized image format");
 
   // Named by content as well as time: the same picture keeps one file, so a second viewer (the
@@ -56,27 +57,39 @@ export async function loadImage(path, on, previous) {
   // The hash goes over the base64 text: this runtime's sha256 reads a typed array as empty, and
   // Buffer.toString returns "" whatever the encoding.
   const hash = createHash("sha256").update(base64).digest("hex");
-  const home = appHome(), directory = `${home}/${CACHE}`;
+  const home = appHome();
   if (previous?.hash === hash && await exists(`${home}/${previous.source}`)) return previous;
+  const vector = extension === "svg";
+  const bitmap = vector ? null : bitmapSize(bytes, extension);
+  const padded = bitmap && extension === "webp" && paddedWebp(bytes, bitmap);
+  const source = await cacheImage(padded ? createHash("sha256").update("padded:" + hash).digest("hex") : hash, extension, padded || bytes);
+  const size = vector ? svgSize(await readFile(`${home}/${source}`, "utf8")) : bitmap;
+  if (!(size?.width > 0 && size.height > 0)) throw new Error("Cannot determine image dimensions");
+  return { hash, source, size, vector, padding: padded ? WEBP_PADDING : 0 };
+}
+
+async function cacheImage(hash, extension, bytes, original) {
+  const directory = `${appHome()}/${CACHE}`;
   const cached = await readdir(directory).catch(() => []);
-  const known = cached.find(entry => entry.endsWith(`-${hash}.${extension}`));
-  if (known) return { hash, source: `${CACHE}/${known}` };
-  const now = Date.now(), name = `${now}-${hash}.${extension}`;
+  const now = Date.now();
+  const expired = entry => now - Number(entry.split("-")[0]) > 86400000;
+  const known = cached.find(entry => entry.endsWith(`-${hash}.${extension}`) && !expired(entry));
+  if (known) return `${CACHE}/${known}`;
+  const name = `${now}-${hash}.${extension}`;
   await mkdir(directory, { recursive: true });
   await writeFile(`${directory}/${name}`, bytes);
-  const old = cached.filter(entry => entry !== name && /^\d+-[a-z0-9]+\.(png|jpg|webp|gif|bmp)$/.test(entry)).sort().reverse();
-  await Promise.allSettled(old.filter((entry, index) => index >= 63 || now - Number(entry.split("-")[0]) > 86400000)
+  const old = cached.filter(entry => entry !== name && /^\d+-[a-z0-9]+\.(png|jpg|webp|gif|bmp|svg)$/.test(entry)).sort().reverse();
+  await Promise.allSettled(old.filter((entry, index) => `${CACHE}/${entry}` !== original && (index >= 63 || expired(entry)))
     .map(entry => unlink(`${directory}/${entry}`)));
-  return { hash, source: `${CACHE}/${name}` };
+  return `${CACHE}/${name}`;
 }
 
 // A markdown copy's loaded images, taken across to a popup: the popup already has every picture
 // decoded, so opening (or moving a file to the panel) costs no reads. Only the finished ones.
 export const imageCache = cache => Object.fromEntries([...cache]
-  .filter(([, image]) => image?.source).map(([path, { source }]) => [path, source]));
+  .filter(([, image]) => image?.source));
 
-const LEVELS = [25, 33, 50, 67, 80, 100, 125, 150, 200, 250, 300, 400, 600, 800];
-const FIT = LEVELS.indexOf(100);
+const LEVELS = [25, 33, 50, 67, 80, 100, 125, 150, 200, 250, 300, 400, 500, 600, 800];
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function zoomButton(id, label, text, width, disabled, t, onClick) {
@@ -90,23 +103,62 @@ export class ImageViewport {
   constructor() { this.reset(); }
 
   reset() {
-    this.level = FIT;
+    this.percent = null;
     this.x = this.y = this.wheel = this.lastWheel = 0;
     this.drag = null;
+    this.asset = this.variant = this.pending = null;
+    this.bounds = null;
+  }
+
+  get zoomPercent() {
+    return this.percent ?? fitPercent(this.asset?.size, this.bounds);
+  }
+
+  dimensions() {
+    const scale = this.zoomPercent / 100;
+    const size = this.asset?.size;
+    if (!size || !this.bounds?.width || !this.bounds.height) return { width: scale, height: scale };
+    return { width: size.width * scale / this.bounds.width, height: size.height * scale / this.bounds.height };
+  }
+
+  resizeSvg(cx) {
+    const asset = this.asset, zoom = Math.ceil(this.zoomPercent);
+    if (!asset?.vector || this.pending?.asset === asset && this.pending.zoom === zoom) return;
+    const request = this.pending = { asset, zoom };
+    cx.spawn(async cx => {
+      try {
+        const text = await readFile(`${appHome()}/${asset.source}`, "utf8");
+        const hash = createHash("sha256").update(`svg:${asset.hash}:${zoom}`).digest("hex");
+        const source = await cacheImage(hash, "svg", scaledSvg(text, asset.size, zoom), asset.source);
+        if (this.pending === request) this.variant = source;
+      } catch {
+        if (this.pending === request) this.variant = null;
+      }
+      if (this.pending === request) cx.notify();
+    });
   }
 
   pan(x, y) {
-    const limit = Math.max(0, (LEVELS[this.level] / 100 - 1) / 2);
-    this.x = clamp(x, -limit, limit);
-    this.y = clamp(y, -limit, limit);
+    const { width, height } = this.dimensions();
+    const limitX = Math.max(0, (width - 1) / 2), limitY = Math.max(0, (height - 1) / 2);
+    this.x = clamp(x, -limitX, limitX);
+    this.y = clamp(y, -limitY, limitY);
   }
 
-  zoom(level, cx, anchorX = 0, anchorY = 0) {
-    const next = clamp(level, 0, LEVELS.length - 1);
-    if (next === this.level) return;
-    const ratio = LEVELS[next] / LEVELS[this.level];
-    this.level = next;
+  zoom(steps, cx, anchorX = 0, anchorY = 0) {
+    const previous = this.zoomPercent;
+    let next = previous;
+    const levels = steps > 0 ? LEVELS : [...LEVELS].reverse();
+    for (let count = 0; count < Math.abs(steps); count++) {
+      const target = levels.find(level => steps > 0 ? level > next : level < next);
+      if (!target) break;
+      next = target;
+    }
+    if (steps && next === previous) return;
+    this.percent = steps ? next : null;
+    const ratio = this.zoomPercent / previous;
     this.drag = null;
+    this.resizeSvg(cx);
     this.pan(anchorX + (this.x - anchorX) * ratio, anchorY + (this.y - anchorY) * ratio);
     cx.notify();
   }
@@ -128,22 +180,37 @@ export class ImageViewport {
     const point = event.local_position, bounds = event.bounds;
     const x = point && bounds?.width ? point.x / bounds.width - 0.5 : 0;
     const y = point && bounds?.height ? point.y / bounds.height - 0.5 : 0;
-    this.zoom(this.level + steps, cx, x, y);
+    this.zoom(steps, cx, x, y);
   }
 
-  render(source, t, onOpen) {
-    const zoom = LEVELS[this.level];
-    const picture = image(source).id("image-preview").absolute()
-      .left(`${50 - zoom / 2 + this.x * 100}%`).top(`${50 - zoom / 2 + this.y * 100}%`)
-      .w(`${zoom}%`).h(`${zoom}%`);
-    return v_flex().size_full().min_h(0)
-      .child(h_flex().flex_none().h(29).px(8).gap(2).items_center().justify_end().border_b(1).border_color(t.border)
-        .child(zoomButton("image-zoom-out", "Zoom out", "−", 26, this.level === 0, t, (_e, cx) => this.zoom(this.level - 1, cx)))
-        .child(zoomButton("image-zoom-fit", "Fit image", `${zoom}%`, 48, this.level === FIT, t, (_e, cx) => this.zoom(FIT, cx)))
-        .child(zoomButton("image-zoom-in", "Zoom in", "+", 26, this.level === LEVELS.length - 1, t, (_e, cx) => this.zoom(this.level + 1, cx))))
-      .child(div().id("image-viewport").flex_1().min_h(0).relative().overflow_hidden()
+  controls(t) {
+    return h_flex().flex_none().items_center().gap(2)
+      .child(zoomButton("image-zoom-out", "Zoom out", svg("mods/changes-readable/zoom-out.svg").size(15),
+        24, this.zoomPercent <= LEVELS[0], t, (_e, cx) => this.zoom(-1, cx)))
+      .child(zoomButton("image-zoom-in", "Zoom in", svg("mods/changes-readable/zoom-in.svg").size(15),
+        24, this.zoomPercent >= LEVELS.at(-1), t, (_e, cx) => this.zoom(1, cx)));
+  }
+
+  render(asset, t, onOpen) {
+    if (this.asset?.source !== asset.source) {
+      this.reset();
+      this.asset = asset;
+    }
+    const zoom = this.zoomPercent;
+    const { width, height } = this.dimensions();
+    const picture = previewPicture(asset, this.variant ?? asset.source).id("image-preview").absolute()
+      .left(`${50 - width * 50 + this.x * 100}%`).top(`${50 - height * 50 + this.y * 100}%`)
+      .w(`${width * 100}%`).h(`${height * 100}%`);
+    return div().id(`image-viewport-${asset.hash}`).size_full().min_h(0).relative().overflow_hidden()
+        .on_size_change((bounds, cx) => {
+          if (this.asset !== asset || !bounds.width || !bounds.height) return;
+          this.bounds = bounds;
+          this.pan(this.x, this.y);
+          this.resizeSvg(cx);
+          cx.notify();
+        })
         .on_scroll_wheel((event, cx) => this.scroll(event, cx))
-        .when(zoom > 100, el => el.cursor_grab().on_mouse_down("left", (event, cx) => {
+        .when(width > 1 || height > 1, el => el.cursor_grab().on_mouse_down("left", (event, cx) => {
           const { position, bounds } = event;
           if (!bounds?.width || !bounds.height) return;
           this.drag = { position, bounds, x: this.x, y: this.y };
@@ -162,6 +229,18 @@ export class ImageViewport {
           })
           .on_window_mouse_up("left", (_event, cx) => { this.drag = null; cx.notify(); }))
         .child(this.drag || !onOpen ? picture : picture.cursor_pointer()
-          .accessibility_label("Open the full image").on_click(() => onOpen(source))));
+          .accessibility_label("Open the full image").on_click(() => onOpen(asset.source)))
+        .child(zoomButton("image-zoom-fit", "Fit image (up to 100%)", percentLabel(zoom), 62, this.percent === null, t, (_e, cx) => this.zoom(0, cx))
+          .absolute().top(8).right(8).bg(t.surface + "e6").text_color(t.foreground)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation()));
   }
+}
+
+export function previewPicture(asset, source = asset.source) {
+  const picture = image(source);
+  if (!asset.padding) return picture;
+  const insetX = 100 * asset.padding / asset.size.width;
+  const insetY = 100 * asset.padding / asset.size.height;
+  return div().relative().overflow_hidden().child(picture.absolute()
+    .left(`-${insetX}%`).top(`-${insetY}%`).w(`${100 + 2 * insetX}%`).h(`${100 + 2 * insetY}%`));
 }

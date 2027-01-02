@@ -1,9 +1,12 @@
 import { div, svg } from "gpui-kit";
 import { Button, h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { closeOverlay, notify, openOverlay, run, settings, shared, setShared, spaces, window } from "herdr";
+import { checking, closeOverlay, hc, nextCommand, notify, openOverlay, panes, run, settings, shared, setShared, spaces, terminalRows, terminals, window } from "herdr";
 
 const MOD = "sheet-tabs-readable";
 const STORE = "t3-actions.actions";
+const ACTION_CMD_PREFIX = "run-action:";
+const PS_PROMPT = /(?:^|[\s)\]])PS(?: [^\r\n]*)?>+$/;
+const TIMEOUT_MS = 15000;
 const ICONS = new Map([["play", null], ["test", "circle-check"], ["lint", "file-text"], ["configure", "settings"], ["build", "layers"], ["debug", "search"]]);
 const PLACES = [["tab", "Tab"], ["right", "Right"], ["down", "Down"]];
 const FIELDS = [
@@ -15,10 +18,77 @@ const ROW_HEIGHT = 30;
 const MENU_HEIGHT = 300;
 const MENU_WIDTH = 250;
 const stopPress = (_event, cx) => cx.stop_propagation();
+const localTerminal = /^t[0-9a-z]+$/;
 
-function runActionSafely(action, source) {
+export function rowsToLogicalLines(rows) {
+  const lines = [];
+  let current = "";
+  for (const row of rows ?? []) {
+    current += (row.cells ?? []).map(cell => cell.text ?? "").join("");
+    if (!row.wrapped) {
+      lines.push(current.trimEnd());
+      current = "";
+    }
+  }
+  if (current) lines.push(current.trimEnd());
+  return lines;
+}
+
+async function promptReady(address) {
+  const screen = terminalRows(address, 0, 128);
+  let lines;
+  if (screen) {
+    const tail = screen.total > screen.rows.length
+      ? terminalRows(address, screen.total - 64, 64) : screen;
+    lines = rowsToLogicalLines(tail?.rows);
+  } else {
+    const result = await hc(["read", "--lines", "0", address]);
+    if (result.code !== 0) return false;
+    lines = result.stdout.split(/\r?\n/).map(line => line.trimEnd());
+  }
+  return PS_PROMPT.test(lines.filter(Boolean).at(-1) ?? "");
+}
+
+async function submitActionCommand(cx, marker, action) {
+  const deadline = Date.now() + TIMEOUT_MS;
+  let address;
+  const attached = () => panes().some(pane => pane.terminal === address);
+  while (Date.now() < deadline) {
+    const terminal = terminals().find(item => localTerminal.test(item.address) && item.state === "live" &&
+      item.argv?.some(arg => arg.includes(marker)));
+    if (address && (!attached() || terminal?.address !== address)) return;
+    if (terminal && panes().some(pane => pane.terminal === terminal.address)) {
+      address = terminal.address;
+      if (await promptReady(address)) {
+        if (!attached()) return;
+        const result = await hc(["send", "--json", "--", address, action.command]);
+        if (result.code !== 0 && attached()) throw new Error((result.stderr || result.stdout || "Cannot send command").trim());
+        return;
+      }
+    }
+    await cx.sleep(100);
+  }
+  notify({ level: "warning", title: "Action timed out", body: `No PowerShell prompt for ${action.name}. The command was not sent.` });
+}
+
+export function listenActions(cx) {
+  if (checking()) return;
+  cx.spawn(async cx => {
+    for (;;) {
+      const command = await nextCommand();
+      if (!command?.startsWith(ACTION_CMD_PREFIX)) continue;
+      let request;
+      try { request = JSON.parse(command.slice(ACTION_CMD_PREFIX.length)); } catch { continue; }
+      if (!request?.source?.space || !request.source.tab || !request.id) continue;
+      const action = actionState(actionStore(request.source.space)).list.find(item => item.id === request.id);
+      if (action?.command?.trim()) runActionSafely(action, request.source, cx);
+    }
+  });
+}
+
+function runActionSafely(action, source, cx) {
   try {
-    runAction(action, source);
+    runAction(action, source, cx);
   } catch (error) {
     notify({ level: "error", title: "Action failed", body: String(error) });
   }
@@ -44,14 +114,13 @@ function openActions(actionScreen, source, id, bounds) {
     props: { actionScreen, source, ...(id ? { id } : {}) } });
 }
 
-function runAction(action, source) {
+function runAction(action, source, cx) {
   const space = spaces().find(candidate => candidate.active);
   if (space?.id !== source.space || !space.tabs.some(tab => tab.active && tab.id === source.tab)) {
     notify({ level: "warning", title: "The active tab changed", body: "Open Actions from the tab where you want to run the command." });
     return;
   }
   const nativeWindows = !space.machine && !settings().wsl && window()?.platform === "windows";
-  const interpreter = nativeWindows ? "pwsh.exe" : null;
   const override = action.cwd?.trim();
   let folder = override;
   if (!override || !/^(?:\/|\\\\|[A-Za-z]:[/\\])/.test(override)) {
@@ -61,15 +130,19 @@ function runAction(action, source) {
     }
     folder = override ? `${space.folder.replace(/[/\\]+$/, "")}/${override}` : space.folder;
   }
-  // -Command prints nothing about itself, so echo it above the output, escaped as one PowerShell string.
-  const shown = action.command.replace(/'/g, "''");
+  const marker = `herdr-action-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const argv = nativeWindows
-    ? [interpreter, "-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command",
-      `Write-Host '${shown}' -ForegroundColor DarkGray; ${action.command}`]
+    ? ["pwsh.exe", "-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", `$null = '${marker}'`]
     : ["sh", "-c", action.command];
   run("terminal.open", { argv, name: action.name, place: action.place ?? "tab", ...(folder ? { folder } : {}) });
   const key = actionStore(space.id);
   setShared(key, { ...actionState(key), last: action.id });
+  if (nativeWindows) {
+    cx.spawn(async cx => {
+      try { await submitActionCommand(cx, marker, action); }
+      catch (error) { notify({ level: "error", title: "Action failed", body: String(error) }); }
+    });
+  }
 }
 
 function button(t, id, label, click, press = stopPress) {
@@ -83,7 +156,7 @@ export function actionControl(view, t, space, tab, compact) {
   const action = list.find(item => item.id === last) ?? list[0];
   const source = { space: space.id, tab };
   const primary = button(t, "action-primary", action ? `Run ${action.name}` : "Add action",
-    () => action ? runActionSafely(action, source) : openActions("edit", source))
+    (_event, cx) => action ? runActionSafely(action, source, cx) : openActions("edit", source))
     .when(compact, el => el.w(28).px(0))
     .child(action ? glyph(action.icon) : chromeIcon("plus"))
     .when(!compact, el => el.child(div().max_w(80).min_w(0).truncate().child(action?.name ?? "Add action")))
@@ -148,7 +221,7 @@ export class ActionOverlay {
     const { list } = actionState(this.store);
     const pick = action => {
       this.close();
-      runActionSafely(action, this.options.source);
+      run(`${MOD}.${ACTION_CMD_PREFIX}${JSON.stringify({ id: action.id, source: this.options.source })}`);
     };
     const item = (id, label, icon, click) => h_flex().id(id).h(ROW_HEIGHT).px(7).gap(7).items_center().flex_none().rounded(5)
       .cursor_pointer().role("button").accessibility_label(label).hover(style => style.bg(t.hover)).on_click(click)

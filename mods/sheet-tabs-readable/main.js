@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex } from "gpui-base";
 import { spaces, panes, machines, checking, run, openOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
-import { ActionOverlay, actionControl } from "./actions.js";
+import { ActionOverlay, actionControl, listenActions } from "./actions.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -59,6 +59,7 @@ export default class Tabs extends View {
       this.actionOverlay = new ActionOverlay(options, cx);
       return;
     }
+    listenActions(cx);
     this.pressed = null;
     this.hoveredTab = null;
     this.tabWidths = {};
